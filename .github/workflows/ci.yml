@@ -151,3 +151,33 @@ jobs:
           FORGETFUL_TEST_IMAGE: forgetful:offline-test
           FORGETFUL_TEST_VERSION: 0.0.0+dev
         run: uv run --frozen --no-dev pytest tests/docker/ -v
+
+  dev-shell:
+    # The development shell and the architecture tier are part of what this flake
+    # promises, but `nix flake check` does not build devShells and the cache
+    # workflow runs only on main. Without this job a uv.lock or nixpkgs bump can
+    # break the shell on a pull request with every other check green, and nobody
+    # finds out until the next `nix develop`. It builds the shell's package set
+    # and runs tests/architecture in the same environment.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          # Substituting from the public cache keeps this job from rebuilding the
+          # uv2nix closure on a cold runner.
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+
+      - name: Build the development shell and run the architecture tier in it
+        run: |
+          nix build --no-link -L \
+            .#checks.x86_64-linux.devShell \
+            .#checks.x86_64-linux.devShellArchitecture

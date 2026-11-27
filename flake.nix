@@ -131,6 +131,25 @@
           # 5. Runtime env from the lock (default groups)
           forgetfulEnv = pythonSet.mkVirtualEnv "forgetful-env" workspace.deps.default;
 
+          # 5a. Development env: the same runtime deps plus the `dev` group.
+          #
+          # The architecture contracts need import-linter, which is declared in
+          # [dependency-groups] dev. `workspace.deps.default` from uv2nix is the
+          # project's runtime dependency set with no dependency group applied,
+          # so an environment built from it alone has no grimp and
+          # tests/architecture cannot be collected. uv's own
+          # `default-groups = ["dev"]` is a separate convenience default for its
+          # own commands and does not change what that attribute contains.
+          #
+          # Kept as a separate environment rather than widening forgetfulEnv:
+          # the runtime env feeds appPkg and the container, and dev-only
+          # tooling has no business in either. The spec is derived from the
+          # workspace rather than hardcoding the project name, and names only
+          # the group we need so the `harness` group and the `ollama` extra
+          # stay out of the shell.
+          devEnvSpec = builtins.mapAttrs (_: _: [ "dev" ]) workspace.deps.default;
+          devEnv = pythonSet.mkVirtualEnv "forgetful-dev-env" devEnvSpec;
+
           # 6. App package: stdenv + makeWrapper around the runtime env
           #
           # Limit the wrapper's source to the files copied by installPhase.
@@ -254,16 +273,41 @@
 
           devShells.default = pkgs.mkShell {
             packages = [
-              forgetfulEnv
+              devEnv
               pkgs.uv
               pkgs.ruff
               pkgs.python312Packages.pytest
               pkgs.python312Packages.pytest-asyncio
+              # `pg_dump` and `psql` drive the PostgreSQL backup and restore
+              # tests. The shell provides them because relying on a user profile
+              # meant those tests ran on one machine and skipped on the next.
+              # They have to match the server major version in
+              # docker/docker-compose.yml (`pgvector/pgvector:pg16`): `pg_dump`
+              # refuses to dump a server with a newer major, so bumping that
+              # image without bumping this breaks the backup tests.
+              pkgs.postgresql_16 # psql and pg_dump for the backup tests
             ]
             ++ config.pre-commit.settings.enabledPackages;
             shellHook = ''
               ${config.pre-commit.shellHook}
               export PYTHONPATH="$PWD:$PYTHONPATH"
+              # The embedding model, reranking model and tokenizer come from the
+              # same pinned fixtures the sandboxed check uses, so the suite needs
+              # no download and no warm cache in the developer's home. The
+              # offline switches make a missing fixture fail loudly instead of
+              # reaching for the network.
+              #
+              # Every one of these is a default: an existing value wins, so a
+              # developer behind a TLS-inspecting proxy keeps their own CA, and
+              # a caller who exports a path or a model override before entering
+              # the shell keeps that too. Because the app reads some of them as
+              # settings, an exported value also outranks every `.env` file, and
+              # docs/nix.md says so.
+              export FASTEMBED_CACHE_DIR="''${FASTEMBED_CACHE_DIR:-${testFixtures.fastembedCache}}"
+              export FASTEMBED_LOCAL_FILES_ONLY="''${FASTEMBED_LOCAL_FILES_ONLY:-1}"
+              export HF_HUB_OFFLINE="''${HF_HUB_OFFLINE:-1}"
+              export TIKTOKEN_CACHE_DIR="''${TIKTOKEN_CACHE_DIR:-${testFixtures.tiktokenCache}}"
+              export SSL_CERT_FILE="''${SSL_CERT_FILE:-${testFixtures.caBundle}}"
             '';
           };
 
@@ -311,8 +355,38 @@
 
           # Authored check: `nix flake check` must prove the suite runs, not just
           # that the pre-commit config is well-formed.
+          # 8. Checks for the development shell itself. `nix flake check` builds
+          # `checks` and packages but not `devShells`, and no workflow builds the
+          # shell on a pull request, so without these a broken shell goes unseen
+          # until a developer's first `nix develop`. `devShell` builds the shell
+          # derivation, and `devShellArchitecture` runs the tier that needs the
+          # `dev` group in that same environment.
           checks = {
             inherit testsPkg;
+            devShell = config.devShells.default;
+            devShellArchitecture = pkgs.stdenv.mkDerivation {
+              pname = "forgetful-dev-shell-architecture";
+              inherit version;
+              src = testSrc;
+              nativeBuildInputs = [ devEnv ];
+              doCheck = true;
+              checkPhase = ''
+                runHook preCheck
+                # The Nix sandbox leaves HOME unset; the tests and import-linter
+                # both read it.
+                export HOME="$TMPDIR"
+                pytest tests/architecture -q
+                runHook postCheck
+              '';
+              installPhase = ''
+                runHook preInstall
+                mkdir -p $out
+                runHook postInstall
+              '';
+              meta = {
+                description = "Architecture contracts, run in the development shell environment";
+              };
+            };
           };
 
           apps = {
