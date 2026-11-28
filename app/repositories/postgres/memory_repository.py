@@ -11,7 +11,13 @@ from sqlalchemy.orm import aliased, selectinload
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import NotFoundError
-from app.models.memory_models import Memory, MemoryCreate, MemoryScore, MemoryUpdate
+from app.models.memory_models import (
+    Memory,
+    MemoryCreate,
+    MemoryScore,
+    MemoryTitleEntry,
+    MemoryUpdate,
+)
 from app.protocols.embedding_protocol import EmbeddingsAdapter
 from app.repositories.embeddings.reranker_adapter import RerankAdapter
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
@@ -2264,6 +2270,34 @@ class PostgresMemoryRepository:
             })
 
             return nodes, truncated
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """Return id and title for the caller-owned memories among these ids.
+
+        Ids that are missing or owned by another user are omitted. Obsolete
+        memories are included: a reference to a soft-deleted memory still has a
+        title worth rendering, and this is not a list, so no obsolete filter
+        applies.
+        """
+        if not memory_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(MemoryTable.id, MemoryTable.title).where(
+                    MemoryTable.user_id == user_id,
+                    MemoryTable.id.in_(memory_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            MemoryTitleEntry(id=memory_id, title=by_id[memory_id])
+            for memory_id in memory_ids
+            if memory_id in by_id
+        ]
 
     # ------------------------------------------------------------------
     # Usage tracking (forgetful-hulkito fork)

@@ -31,6 +31,7 @@ from app.models.plan_models import (
     TaskPriority,
     TaskState,
     TaskSummary,
+    TaskTitleEntry,
     TaskUpdate,
 )
 from app.models.plan_plugin_models import TaskDeleteResult, TaskTransitionResult
@@ -180,6 +181,18 @@ class TaskService:
             offset=offset,
         )
         return items, total
+
+    async def list_titles_by_ids(
+        self,
+        user_id: UUID,
+        task_ids: list[int],
+    ) -> list[TaskTitleEntry]:
+        """Resolve task ids to titles, omitting ids the caller cannot read."""
+        logger.info("resolving task titles", extra={"ids": len(task_ids)})
+        return await self.task_repo.list_task_titles_by_ids(
+            user_id=user_id,
+            task_ids=task_ids,
+        )
 
     async def list_tasks_for_user(
         self,

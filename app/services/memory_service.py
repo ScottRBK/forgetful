@@ -23,6 +23,7 @@ from app.models.memory_models import (
     MemoryQueryRequest,
     MemoryQueryResult,
     MemorySummary,
+    MemoryTitleEntry,
     MemoryUpdate,
     ObsoleteMatch,
 )
@@ -688,6 +689,17 @@ class MemoryService:
             user_id=user_id,
             memory_ids=memory_ids,
             project_ids=project_ids,
+        )
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """Resolve memory ids to titles, omitting ids the caller cannot read."""
+        return await self.memory_repo.list_titles_by_ids(
+            user_id=user_id,
+            memory_ids=memory_ids,
         )
 
     async def link_memories(

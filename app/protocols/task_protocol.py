@@ -11,6 +11,7 @@ from app.models.plan_models import (
     TaskPriority,
     TaskState,
     TaskSummary,
+    TaskTitleEntry,
     TaskUpdate,
 )
 
@@ -48,6 +49,17 @@ class TaskRepository(Protocol):
         offset: int,
     ) -> tuple[list[TaskSummary], int]:
         """Return a bounded summary page and the full matching count."""
+        ...
+
+    async def list_task_titles_by_ids(
+        self,
+        user_id: UUID,
+        task_ids: list[int],
+    ) -> list[TaskTitleEntry]:
+        """Return id and title for the caller-owned tasks among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
         ...
 
     async def list_tasks_for_user(
