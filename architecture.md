@@ -108,9 +108,8 @@ of registration helpers, not a second `ToolMetadataRegistry` class.
 [ToolRegistry.execute:188](app/routes/mcp/tool_registry.py#L188) looks up and awaits the callable.
 [MemoryToolAdapters.create_memory:199](app/routes/mcp/tool_adapters.py#L199) illustrates identity
 resolution, argument conversion, model construction, service delegation, and response formatting.
-Seven per-category `*_tools.py` registration modules were removed. Each carried a second copy of
-tool behaviour that only `tool_adapters.py` serves, so `meta_tools` is the only MCP registration at
-[line 150](main.py#L150).
+`meta_tools` is the only MCP tool registration in `main.py`, at [line 152](main.py#L152).
+The tool behaviour is in `tool_adapters.py`.
 
 HTTP endpoints are FastMCP custom routes accepting Starlette requests, rather than a separate
 FastAPI application despite the opening docstring in `main.py`.
@@ -393,7 +392,8 @@ suites have passed for any particular revision. Repository lint command: `uv too
 The [Mycelium map](docs/assets/mycelium_class_diagram.md) is supporting detail, not required
 reading in full. Do not load the entire file into context by default.
 It is a historical snapshot: the October 17 boundary changes moved embedding/backup types and
-rebuild wiring; use this overview and current source for those components.
+rebuild wiring; use this overview and current source for those components. The map still
+shows the seven category `*_tools.py` modules in `app/routes/mcp/`; these files were deleted.
 
 - Find the relevant declaration in the source index, reading that index in chunks if needed.
 - Search its diagram identifier for connections and read the relevant line ranges.
