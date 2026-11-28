@@ -161,13 +161,14 @@ class TaskService:
     async def list_tasks_page(
         self,
         user_id: UUID,
-        plan_id: int,
+        plan_id: int | None,
         state: TaskState | None = None,
         priority: TaskPriority | None = None,
         assigned_agent: str | None = None,
         *,
         limit: int,
         offset: int,
+        task_ids: list[int] | None = None,
     ) -> tuple[list[TaskSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.task_repo.list_tasks_page(
@@ -178,6 +179,7 @@ class TaskService:
             assigned_agent=assigned_agent,
             limit=limit,
             offset=offset,
+            task_ids=task_ids,
         )
         return items, total
 
