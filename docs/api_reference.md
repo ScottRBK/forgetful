@@ -241,6 +241,37 @@ encode it as `%2B`, or send `Z`.
 }
 ```
 
+### GET /api/v1/memories/resolve
+
+Resolve up to 100 memory IDs to their titles in one request. Intended for
+rendering a set of references, such as the memories linked from another memory,
+without fetching each record.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated memory IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "memories": [
+    {"id": 1, "title": "Memory title"},
+    {"id": 4, "title": "Another memory"}
+  ]
+}
+```
+
+Results follow the requested order. Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases, so a caller
+resolves the difference against the ids it sent. Obsolete memories are included:
+a reference to a soft-deleted memory should still render the title it had, and
+this lookup is not a list, so the list's obsolete filter does not apply. A missing `ids`, an empty
+`ids=`, a value that is not a comma-separated list of integers, or more than 100
+values returns HTTP 400. This path is matched before `/api/v1/memories/{id}`, so
+a numeric suffix is never interpreted as a title lookup.
+
 ### GET /api/v1/memories/{id}
 
 Get a single memory by ID.
@@ -1871,6 +1902,32 @@ Query tasks for a plan. The `plan_id` query parameter is required.
   "offset": 0
 }
 ```
+
+### GET /api/v1/tasks/resolve
+
+Resolve up to 100 task IDs to their titles in one request. This is what a client
+uses to render `dependency_ids`, which can point at tasks in other plans and so
+cannot be served by a `plan_id`-scoped list.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated task IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "tasks": [
+    {"id": 1, "title": "Task Title"},
+    {"id": 7, "title": "Blocking task"}
+  ]
+}
+```
+
+Results follow the requested order. Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases. Validation matches
+the memories lookup. This path is matched before `/api/v1/tasks/{task_id}`.
 
 ### GET /api/v1/tasks/{task_id}
 
