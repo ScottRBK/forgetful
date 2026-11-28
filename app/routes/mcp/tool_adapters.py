@@ -1446,6 +1446,20 @@ class DocumentToolAdapters:
         )
         return {**response.model_dump(), "deleted_id": document_id}
 
+    async def get_document_memories(self, document_id: int, ctx: Context) -> dict:
+        """Adapter for get_document_memories tool"""
+        user = await get_user_from_auth(ctx)
+
+        memory_ids, count, memories = await self.document_service.get_document_memories(
+            user_id=user.id, document_id=document_id,
+        )
+
+        return {
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        }
+
 
 def create_document_adapters(
     document_service: DocumentService, user_service: UserService,
@@ -1458,6 +1472,7 @@ def create_document_adapters(
         "list_documents": adapters.list_documents,
         "update_document": adapters.update_document,
         "delete_document": adapters.delete_document,
+        "get_document_memories": adapters.get_document_memories,
     }
 
 
@@ -2489,6 +2504,20 @@ class FileToolAdapters:
 
         return {"success": result, "deleted_id": file_id}
 
+    async def get_file_memories(self, file_id: int, ctx: Context) -> dict:
+        """Adapter for get_file_memories tool"""
+        user = await get_user_from_auth(ctx)
+
+        memory_ids, count, memories = await self.file_service.get_file_memories(
+            user_id=user.id, file_id=file_id,
+        )
+
+        return {
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        }
+
 
 def create_file_adapters(file_service, user_service: UserService) -> dict[str, Any]:
     """Create all file tool adapters and return as dict"""
@@ -2499,6 +2528,7 @@ def create_file_adapters(file_service, user_service: UserService) -> dict[str, A
         "list_files": adapters.list_files,
         "update_file": adapters.update_file,
         "delete_file": adapters.delete_file,
+        "get_file_memories": adapters.get_file_memories,
     }
 
 
