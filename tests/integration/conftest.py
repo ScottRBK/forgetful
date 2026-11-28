@@ -604,6 +604,38 @@ class InMemoryMemoryRepository(MemoryRepository):
 
         return paginated, total
 
+    async def get_memory_links_incident_to(
+        self,
+        user_id: UUID,
+        memory_ids: list[int],
+        project_ids: list[int] | None = None,
+    ) -> list[tuple[int, int]]:
+        """Links touching any of ``memory_ids``, both ends inside the filtered set."""
+        if not memory_ids:
+            return []
+        user_memories = self._memories.get(user_id, {})
+        wanted = set(memory_ids)
+
+        def visible(memory) -> bool:
+            if memory.is_obsolete:
+                return False
+            if project_ids:
+                return any(pid in memory.project_ids for pid in project_ids)
+            return True
+
+        links: list[tuple[int, int]] = []
+        for source_id, targets in self._links.items():
+            for target_id in targets:
+                if source_id not in wanted and target_id not in wanted:
+                    continue
+                source = user_memories.get(source_id)
+                target = user_memories.get(target_id)
+                if source is None or target is None:
+                    continue
+                if visible(source) and visible(target):
+                    links.append((source_id, target_id))
+        return links
+
     async def unlink_memories(
         self,
         user_id: UUID,
