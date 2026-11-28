@@ -131,3 +131,22 @@ class FileRepository(Protocol):
             True if deleted, False if not found or not owned by user
         """
         ...
+
+    async def get_file_memories(
+        self,
+        user_id: UUID,
+        file_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific file
+
+        Args:
+            user_id: User ID for ownership verification
+            file_id: File ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples for memories linked to this file
+
+        Raises:
+            NotFoundError: If file not found or not owned by user
+        """
+        ...

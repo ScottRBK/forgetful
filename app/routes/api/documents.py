@@ -109,6 +109,33 @@ def register(mcp: FastMCP):
 
         return JSONResponse(document.model_dump(mode="json"))
 
+    @mcp.custom_route("/api/v1/documents/{document_id}/memories", methods=["GET"])
+    async def get_document_memories(request: Request) -> JSONResponse:
+        """Get all memories linked to a document."""
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            document_id = parse_path_int(request, "document_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            memory_ids, count, memories = await mcp.document_service.get_document_memories(
+                user_id=user.id,
+                document_id=document_id,
+            )
+        except NotFoundError:
+            return JSONResponse({"error": "Document not found"}, status_code=404)
+
+        return JSONResponse({
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        })
+
     @mcp.custom_route("/api/v1/documents", methods=["POST"])
     async def create_document(request: Request) -> JSONResponse:
         """Create a new document."""

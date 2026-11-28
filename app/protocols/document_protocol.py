@@ -131,3 +131,22 @@ class DocumentRepository(Protocol):
             True if deleted, False if not found or not owned by user
         """
         ...
+
+    async def get_document_memories(
+        self,
+        user_id: UUID,
+        document_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific document
+
+        Args:
+            user_id: User ID for ownership verification
+            document_id: Document ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples for memories linked to this document
+
+        Raises:
+            NotFoundError: If document not found or not owned by user
+        """
+        ...

@@ -224,6 +224,49 @@ class DocumentService:
 
         return document
 
+    async def get_document_memories(
+        self,
+        user_id: UUID,
+        document_id: int,
+    ) -> tuple[list[int], int, list[tuple[int, str]]]:
+        """Get all memories linked to a specific document
+
+        Args:
+            user_id: User ID for ownership verification
+            document_id: Document ID to get memories for
+
+        Returns:
+            Tuple of (memory_ids_list, count, memories) where memories is a list of
+            (memory_id, title) tuples in the same order as memory_ids_list
+
+        Raises:
+            NotFoundError: If document not found or not owned by user
+        """
+        logger.info(
+            "getting document memories",
+            extra={
+                "document_id": document_id,
+                "user_id": str(user_id),
+            },
+        )
+
+        memories = await self.document_repo.get_document_memories(
+            user_id=user_id,
+            document_id=document_id,
+        )
+        memory_ids = [memory_id for memory_id, _ in memories]
+
+        logger.info(
+            "document memories retrieved",
+            extra={
+                "document_id": document_id,
+                "count": len(memory_ids),
+                "user_id": str(user_id),
+            },
+        )
+
+        return memory_ids, len(memory_ids), memories
+
     async def list_documents(
         self,
         user_id: UUID,

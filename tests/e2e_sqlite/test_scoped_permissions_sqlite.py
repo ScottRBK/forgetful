@@ -13,11 +13,12 @@ from app.routes.mcp.scope_resolver import parse_scopes, resolve_permitted_tools
 # ============================================================================
 
 @pytest.mark.asyncio
-async def test_default_wildcard_all_tools_discoverable(mcp_client):
+async def test_default_wildcard_all_tools_discoverable(mcp_client, sqlite_app):
     """With default * scope, all tools should be discoverable (regression test)."""
     result = await mcp_client.call_tool("discover_forgetful_tools", {})
     assert result.data is not None
-    assert result.data["total_count"] >= 34
+    expected_total = len(sqlite_app.registry.list_all_tools())
+    assert result.data["total_count"] == expected_total
 
 
 @pytest.mark.asyncio
@@ -71,7 +72,10 @@ async def test_read_only_scope_discover_only_reads(mcp_client, sqlite_app):
             assert tool["mutates"] is False, f"Tool {tool['name']} is mutating but was discovered with read scope"
 
     # Should have fewer tools than wildcard
-    assert result.data["total_count"] < 34
+    expected_total = len(sqlite_app.registry.list_all_tools())
+    expected_reads = len([t for t in sqlite_app.registry.list_all_tools() if not t.mutates])
+    assert result.data["total_count"] == expected_reads
+    assert result.data["total_count"] < expected_total
 
 
 @pytest.mark.asyncio

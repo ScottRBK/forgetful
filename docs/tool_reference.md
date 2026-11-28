@@ -907,6 +907,26 @@ Retrieve complete document by ID.
 doc = execute_forgetful_tool("get_document", {"document_id": 89})
 ```
 
+### `get_document_memories`
+
+Get every memory directly linked to a document.
+
+**Parameters:**
+- `document_id` (required): Document ID
+
+**Returns:**
+- `memory_ids`: Linked memory IDs, ordered by ID
+- `count`: Number of linked memories
+- `memories`: `{id, title}` objects in the same order as `memory_ids`
+- The full set is always returned (no pagination). An existing document with no links returns
+  empty lists; a missing or inaccessible document raises a not found error.
+
+**Example:**
+```python
+execute_forgetful_tool("get_document_memories", {"document_id": 89})
+# Returns: {"memory_ids": [4, 9], "count": 2, "memories": [{"id": 4, "title": "Migration checklist"}, {"id": 9, "title": "Incident review"}]}
+```
+
 ### `update_document`
 
 Update document (PATCH semantics).
@@ -944,6 +964,32 @@ Delete document (cascades memory associations).
 **Example:**
 ```python
 execute_forgetful_tool("delete_document", {"document_id": 89})
+```
+
+---
+
+## File Tools
+
+Store binary content (images, PDFs, fonts, etc.) behind `FILES_ENABLED`.
+
+### `get_file_memories`
+
+Get every memory directly linked to a file.
+
+**Parameters:**
+- `file_id` (required): File ID
+
+**Returns:**
+- `memory_ids`: Linked memory IDs, ordered by ID
+- `count`: Number of linked memories
+- `memories`: `{id, title}` objects in the same order as `memory_ids`
+- The full set is always returned (no pagination). An existing file with no links returns
+  empty lists; a missing or inaccessible file raises a not found error.
+
+**Example:**
+```python
+execute_forgetful_tool("get_file_memories", {"file_id": 12})
+# Returns: {"memory_ids": [4], "count": 1, "memories": [{"id": 4, "title": "Migration checklist"}]}
 ```
 
 ---
