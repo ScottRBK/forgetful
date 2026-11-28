@@ -108,8 +108,9 @@ of registration helpers, not a second `ToolMetadataRegistry` class.
 [ToolRegistry.execute:188](app/routes/mcp/tool_registry.py#L188) looks up and awaits the callable.
 [MemoryToolAdapters.create_memory:199](app/routes/mcp/tool_adapters.py#L199) illustrates identity
 resolution, argument conversion, model construction, service delegation, and response formatting.
-The older category `*_tools.py` registration functions also appear in the map; their presence does
-not mean they are mounted by `main.py`, which registers `meta_tools` at [line 150](main.py#L150).
+Seven per-category `*_tools.py` registration modules were removed. Each carried a second copy of
+tool behaviour that only `tool_adapters.py` serves, so `meta_tools` is the only MCP registration at
+[line 150](main.py#L150).
 
 HTTP endpoints are FastMCP custom routes accepting Starlette requests, rather than a separate
 FastAPI application despite the opening docstring in `main.py`.
@@ -246,8 +247,7 @@ route is added. Stored/read memories and event payloads have no transient warnin
 remain `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` through MCP/CLI and 400/503 through REST.
 REST DELETE validates supplied lifecycle field types before the service call, with or without a
 plugin; absent-body defaults are preserved.
-After failures return success with `MEMORY_PLUGIN_AFTER_SAVE_UNAVAILABLE`. The legacy unregistered
-`memory_tools.py` unwraps lifecycle results to bool, without becoming a supported plugin transport.
+After failures return success with `MEMORY_PLUGIN_AFTER_SAVE_UNAVAILABLE`.
 CLI memory-save rendering shows warnings with success.
 
 **Document Plugin:** `load_document_plugin` in `app/config/write_plugin.py` mirrors the memory
