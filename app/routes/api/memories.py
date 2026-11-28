@@ -27,7 +27,7 @@ from app.models.memory_models import (
     MemoryUpdate,
 )
 from app.models.write_plugin_models import MemoryLinkResult
-from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_int_param, parse_path_int
 from app.routes.write_plugin_responses import (
     MemoryCreateWriteResponse,
     MemoryLifecycleResponse,
@@ -84,6 +84,7 @@ def register(mcp: FastMCP):
             updated_to: Inclusive updated-at ceiling, ISO 8601 with timezone (optional)
             tags: Comma-separated tags (optional)
             include_obsolete: Include obsolete memories (default false)
+            ids: Comma-separated memory IDs to restrict the page to (max 100)
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -182,6 +183,12 @@ def register(mcp: FastMCP):
                 status_code=400,
             )
 
+        # Parse explicit id filter
+        try:
+            memory_ids = parse_int_list_param(params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
         # Convert project_id to list if provided
         project_ids = [project_id] if project_id else None
 
@@ -199,6 +206,7 @@ def register(mcp: FastMCP):
             q=q,
             updated_from=updated_from,
             updated_to=updated_to,
+            memory_ids=memory_ids,
         )
 
         response = MemoryListResponse(
