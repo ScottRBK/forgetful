@@ -16,11 +16,13 @@ from typing import Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.models.tool_registry_models import ToolCategory
 from app.routes.mcp.scope_resolver import get_effective_scopes, get_required_scope
+from app.utils.validation_errors import validation_message
 
 logger = logging.getLogger(__name__)
 
@@ -571,7 +573,11 @@ def register(mcp: FastMCP):
             raise
         except Exception as e:
             logger.error(f"execute_forgetful_tool failed for {tool_name}: {e}", exc_info=True)
-            raise ToolError(f"Failed to execute '{tool_name}': {e!s}")
+            if isinstance(e, ValidationError):
+                detail = validation_message(e, root=e.title)
+            else:
+                detail = str(e)
+            raise ToolError(f"Failed to execute '{tool_name}': {detail}")
 
     execute_forgetful_tool.__doc__ = execute_doc
     mcp.tool()(execute_forgetful_tool)

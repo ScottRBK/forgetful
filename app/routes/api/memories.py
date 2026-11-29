@@ -33,6 +33,7 @@ from app.routes.write_plugin_responses import (
     MemoryLifecycleResponse,
     MemoryUpdateResponse,
 )
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             memory_data = MemoryCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 
@@ -302,7 +303,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = MemoryUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 
@@ -420,7 +421,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             query_request = MemoryQueryRequest(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 

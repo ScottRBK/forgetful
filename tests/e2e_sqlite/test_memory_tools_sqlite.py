@@ -7,6 +7,7 @@ Requires:
 
 Tests the complete stack: HTTP → FastMCP Client → MCP Protocol → Service → Repository → PostgreSQL + Embeddings
 """
+import re
 import uuid
 
 import pytest
@@ -1090,6 +1091,27 @@ async def test_get_recent_memories_rejects_invalid_filters(mcp_client, arguments
         await mcp_client.call_tool("execute_forgetful_tool", {
             "tool_name": "get_recent_memories",
             "arguments": arguments,
+        })
+
+
+@pytest.mark.asyncio
+async def test_create_memory_long_content_error_states_its_length(mcp_client):
+    """A client cannot count characters, so the error states the content length."""
+    from fastmcp.exceptions import ToolError
+
+    from app.config.settings import settings
+
+    limit = settings.MEMORY_CONTENT_MAX_LENGTH
+    length = limit + 409
+    expected = f"content: String should have at most {limit} characters (got {length})"
+    with pytest.raises(ToolError, match=re.escape(expected)):
+        await mcp_client.call_tool("execute_forgetful_tool", {
+            "tool_name": "create_memory",
+            "arguments": {
+                "title": "Long content", "content": "x" * length,
+                "context": "Length check", "keywords": ["limit"], "tags": ["test"],
+                "importance": 7,
+            },
         })
 
 

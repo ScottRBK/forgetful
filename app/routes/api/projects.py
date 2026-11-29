@@ -19,6 +19,7 @@ from app.models.project_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             project_data = ProjectCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_context=False)},
+                status_code=400,
+            )
 
         project = await mcp.project_service.create_project(
             user_id=user.id,
@@ -136,7 +140,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = ProjectUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_context=False)},
+                status_code=400,
+            )
 
         try:
             project = await mcp.project_service.update_project(

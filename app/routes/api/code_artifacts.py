@@ -18,6 +18,7 @@ from app.models.code_artifact_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             artifact_data = CodeArtifactCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             artifact = await mcp.code_artifact_service.create_code_artifact(
@@ -141,7 +142,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = CodeArtifactUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             artifact = await mcp.code_artifact_service.update_code_artifact(

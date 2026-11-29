@@ -200,3 +200,14 @@ def test_memory_search_without_context_exits_two(cli_sqlite_env, monkeypatch, ca
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "--context" in captured.err
+
+
+def test_memory_save_long_content_error_states_its_length(cli_sqlite_env, monkeypatch, capsys):
+    # The local executor calls the registry directly, not through the MCP error handler.
+    limit = settings.MEMORY_CONTENT_MAX_LENGTH
+
+    code, out, err = _save(monkeypatch, capsys, "x" * (limit + 11), "Long content")
+
+    assert code == 1
+    assert out == ""
+    assert f"content: String should have at most {limit} characters (got {limit + 11})" in err

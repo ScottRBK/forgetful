@@ -130,6 +130,18 @@ class SkillBundleCases:
             await call_tool(mcp_client, "import_skill_bundle", bundle=bundle)
         assert (await call_tool(mcp_client, "list_skills"))["skills"] == []
 
+    async def test_long_title_error_states_its_length_without_input(self, mcp_client):
+        from app.config.settings import settings
+
+        limit = settings.DOCUMENT_TITLE_MAX_LENGTH
+        bundle = skill_bundle()
+        bundle["resources"][0]["title"] = "t" * (limit + 7)
+        with pytest.raises(ToolError) as raised:
+            await call_tool(mcp_client, "import_skill_bundle", bundle=bundle)
+        # Bundle errors hide input values, but a client still needs the length.
+        assert f"at most {limit} characters (got {limit + 7})" in str(raised.value)
+        assert "t" * 20 not in str(raised.value)
+
     async def test_collision_rejected_before_storage(self, mcp_client):
         bundle = skill_bundle()
         duplicate = copy.deepcopy(bundle["resources"][0])
