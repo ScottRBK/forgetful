@@ -414,6 +414,9 @@ Semantic search across memories.
 }
 ```
 
+`query_context` is optional. Supplying it extends the rerank query to
+`query: <query>, context: <query_context>`; omitting it reranks the query alone.
+
 **Response:**
 ```json
 {
