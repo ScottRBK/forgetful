@@ -32,6 +32,7 @@ from app.routes.plan_plugin_responses import (
     PlanningDeleteResponse,
     TaskTransitionResponse,
 )
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             task_data = TaskCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             task = await mcp.task_service.create_task(user_id=user.id, task_data=task_data)
@@ -141,7 +142,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = TaskUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         task = await mcp.task_service.update_task(
             user_id=user.id, task_id=task_id, task_data=update_data,
@@ -184,7 +185,10 @@ def register(mcp: FastMCP):
         try:
             transition = TaskTransitionRequest.model_validate_json(await request.body(), strict=True)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False, include_input=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_context=False, include_input=False)},
+                status_code=400,
+            )
 
         try:
             result = await mcp.task_service.transition_task(
@@ -219,7 +223,10 @@ def register(mcp: FastMCP):
         try:
             claim = TaskClaimRequest.model_validate_json(await request.body(), strict=True)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False, include_input=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_context=False, include_input=False)},
+                status_code=400,
+            )
 
         try:
             task = await mcp.task_service.claim_task(
@@ -256,7 +263,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             criterion_data = CriterionCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             criterion = await mcp.task_service.add_criterion(
@@ -286,7 +293,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             criterion_data = CriterionUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             criterion = await mcp.task_service.update_criterion(
@@ -334,7 +341,10 @@ def register(mcp: FastMCP):
         try:
             dependency = TaskDependencyRequest.model_validate_json(await request.body(), strict=True)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False, include_input=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_context=False, include_input=False)},
+                status_code=400,
+            )
 
         try:
             dep = await mcp.task_service.add_dependency(

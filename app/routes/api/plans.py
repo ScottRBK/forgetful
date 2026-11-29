@@ -20,6 +20,7 @@ from app.models.plan_models import PlanCreate, PlanStatus, PlanUpdate
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
 from app.routes.plan_plugin_responses import PlanningDeleteResponse, PlanWriteResponse
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def register(mcp: FastMCP):
                 external_ref=params.get("external_ref"),
             )
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         return JSONResponse({
             "plans": [p.model_dump(mode="json") for p in plans],
             "total": total,
@@ -105,7 +106,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             plan_data = PlanCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             result = await mcp.plan_service.create_plan(user_id=user.id, plan_data=plan_data)
@@ -139,7 +140,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = PlanUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             result = await mcp.plan_service.update_plan(

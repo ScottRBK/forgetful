@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.exceptions import (
+    InvalidStateTransitionError,
     NotFoundError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
@@ -32,6 +33,7 @@ from app.routes.write_plugin_responses import (
     MemoryLifecycleResponse,
     MemoryUpdateResponse,
 )
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +248,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             memory_data = MemoryCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 
@@ -301,7 +303,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = MemoryUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 
@@ -370,6 +372,43 @@ def register(mcp: FastMCP):
             success=result.success, plugin_warnings=result.plugin_warnings,
         ).model_dump(mode="json"))
 
+    @mcp.custom_route("/api/v1/memories/{memory_id}/restore", methods=["POST"])
+    async def restore_memory(request: Request) -> JSONResponse:
+        """Undo a soft delete, returning the memory to lists and search results.
+
+        The same lifecycle transition the unobsolete_memory tool performs: the obsolete flag,
+        reason, superseding memory and obsolescence timestamp are all cleared. Restoring a
+        memory that is not obsolete is a state error, not a silent no-op, matching the tool.
+        No request body is read.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            memory_id = parse_path_int(request, "memory_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            result = await mcp.memory_service.unobsolete_memory(
+                user_id=user.id,
+                memory_id=memory_id,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except NotFoundError:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
+        except InvalidStateTransitionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+        return JSONResponse(MemoryLifecycleResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump(mode="json"))
+
     @mcp.custom_route("/api/v1/memories/search", methods=["POST"])
     async def search_memories(request: Request) -> JSONResponse:
         """Semantic search across memories."""
@@ -382,7 +421,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             query_request = MemoryQueryRequest(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": f"Invalid request body: {e!s}"}, status_code=400)
 

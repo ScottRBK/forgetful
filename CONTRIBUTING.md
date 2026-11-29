@@ -45,6 +45,52 @@ uv sync --locked --all-extras --dev
 Run the remaining commands from the repository root. Use `uv run` to run commands in the
 project's Python environment without activating it manually.
 
+### Running the suite in the development shell
+
+The flake development shell is a supported way to run the suite, and the reproducible one: it
+contains the exact environment CI's sandboxed tier uses. It provides a Python environment
+built from `uv.lock` including the `dev` dependency group, so the architecture contracts run there,
+the `pg_dump` and `psql` client tools the PostgreSQL tier needs, and the embedding model, reranking
+model and tokenizer blob, pinned and hashed the same way the sandboxed check gets them. One command
+runs the tiers CI runs, from a fresh shell, with no download and no warm cache in your home
+directory:
+
+```bash
+nix develop --command pytest \
+  tests/architecture tests/integration tests/e2e_sqlite tests/e2e_provider_sessions
+```
+
+Use plain `pytest` inside the shell rather than `uv run`. Nix owns the environment there, so the
+uv runner is unnecessary, and it still creates and syncs `.venv` from PyPI even with `--frozen`,
+which downloads the lock into a home cache on a fresh clone.
+
+The PostgreSQL end-to-end tier is separate because it needs a running server; the section below
+covers it. The backup tests inside it skip when `pg_dump` and `psql` are missing and fail instead
+when `CI` is set, so they cannot pass unnoticed in automation. The rest of that tier always needs
+the server, not the client tools.
+
+A standalone virtual environment outside the shell needs `libstdc++` on the loader path. Prebuilt
+manylinux wheels such as `greenlet` and `protobuf`'s `_upb` link against it and expect a conventional
+loader path, which NixOS does not populate:
+
+```
+ImportError: libstdc++.so.6: cannot open shared object file: No such file or directory
+# surfaced later as:
+ValueError: the greenlet library is required to use this function. libstdc++.so.6: cannot open ...
+```
+
+Inside the shell this does not arise, because the shell's own build of the dependency set takes
+precedence over the project's `.venv`. For a standalone environment, point the loader at the C++
+runtime. `nix build` realises the path; `nix eval` only prints it, so the library may still be
+absent when the command runs:
+
+```bash
+LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#stdenv.cc.cc.lib)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  .venv/bin/python -m pytest tests/integration/
+```
+
+This is a property of NixOS and prebuilt wheels, not of this repository.
+
 ## Architecture
 
 Before changing code, read the [architecture overview](architecture.md).

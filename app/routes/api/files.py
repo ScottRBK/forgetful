@@ -17,6 +17,7 @@ from app.models.file_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             file_data = FileCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False, include_input=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_input=False, include_context=False)},
+                status_code=400,
+            )
 
         try:
             file = await mcp.file_service.create_file(
@@ -140,7 +144,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = FileUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors(include_context=False, include_input=False)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_input=False, include_context=False)},
+                status_code=400,
+            )
 
         try:
             file = await mcp.file_service.update_file(

@@ -26,6 +26,7 @@ from app.routes.write_plugin_responses import (
     DocumentDeleteResponse,
     DocumentWriteResponse,
 )
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             document_data = DocumentCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.document_service.create_document(
@@ -156,7 +157,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = DocumentUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.document_service.update_document(
