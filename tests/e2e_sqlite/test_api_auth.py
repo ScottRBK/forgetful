@@ -61,8 +61,10 @@ async def sqlite_app_with_auth(embedding_adapter):
     # Save and override settings
     original_sqlite_memory = settings.SQLITE_MEMORY
     original_database = settings.DATABASE
+    original_rest_writes_enabled = settings.REST_WRITES_ENABLED
     settings.DATABASE = "SQLite"
     settings.SQLITE_MEMORY = True
+    settings.REST_WRITES_ENABLED = True
 
     try:
         # Create auth provider with test tokens
@@ -142,6 +144,7 @@ async def sqlite_app_with_auth(embedding_adapter):
     finally:
         settings.DATABASE = original_database
         settings.SQLITE_MEMORY = original_sqlite_memory
+        settings.REST_WRITES_ENABLED = original_rest_writes_enabled
 
 
 @pytest.fixture

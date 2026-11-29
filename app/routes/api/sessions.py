@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.config.settings import settings
 from app.exceptions import ConflictError, NotFoundError
 from app.middleware.auth import get_user_from_request
 from app.models.session_models import (
@@ -19,6 +20,7 @@ from app.models.session_models import (
     TurnQuery,
 )
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_disabled_response
 from app.utils.validation_errors import validation_errors
 
 
@@ -40,6 +42,11 @@ def register(mcp: FastMCP):
         def decorate(handler):
             @wraps(handler)
             async def endpoint(request: Request):
+                # REST write gate precedes authentication and scope handling: a disabled
+                # instance refuses with 403 before revealing whether an id exists.
+                # Reads stay reachable.
+                if method != "GET" and not settings.REST_WRITES_ENABLED:
+                    return writes_disabled_response()
                 try:
                     action = "read" if method == "GET" else "write"
                     user = await get_user_from_request(request, mcp, required_scope=f"{action}:sessions")
