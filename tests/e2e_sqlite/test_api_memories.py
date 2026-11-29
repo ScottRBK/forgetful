@@ -5,6 +5,7 @@ Tests the /api/v1/memories endpoints.
 """
 import pytest
 
+from app.config.settings import settings
 from tests.memory_list_cases import TestMemoryListContract as TestMemoryListContract
 
 
@@ -276,8 +277,12 @@ class TestMemoryAPIUnobsolete:
     """Test POST /api/v1/memories/{id}/unobsolete endpoint."""
 
     @pytest.mark.asyncio
-    async def test_unobsolete_restores_memory(self, http_client):
+    async def test_unobsolete_restores_memory(self, http_client, sqlite_app, monkeypatch):
         """POST unobsolete after DELETE restores list visibility and clears obsolete fields."""
+        monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", True)
+        monkeypatch.setattr(settings, "MEMORY_NUM_AUTO_LINK", 0)
+        sqlite_app.memory_service._event_bus = sqlite_app.event_bus
+        sqlite_app.memory_service.register_access_tracking_handlers(sqlite_app.event_bus)
         payload = {
             "title": "Memory to Restore",
             "content": "Content to obsolete then restore.",
@@ -307,6 +312,13 @@ class TestMemoryAPIUnobsolete:
         assert body["obsolete_reason"] is None
         assert body["superseded_by"] is None
         assert "plugin_warnings" not in body
+        assert body["access_count"] == 0
+
+        await sqlite_app.event_bus.wait_for_pending(timeout=5)
+        read_after = await http_client.get(f"/api/v1/memories/{memory_id}")
+        assert read_after.json()["access_count"] == 0
+        await sqlite_app.event_bus.wait_for_pending(timeout=5)
+        assert (await http_client.get(f"/api/v1/memories/{memory_id}")).json()["access_count"] == 1
 
         list_response = await http_client.get("/api/v1/memories")
         assert memory_id in [m["id"] for m in list_response.json()["memories"]]
@@ -319,8 +331,8 @@ class TestMemoryAPIUnobsolete:
         assert response.json() == {"error": "Memory not found"}
 
     @pytest.mark.asyncio
-    async def test_unobsolete_active_memory_returns_400(self, http_client):
-        """POST unobsolete on a non-obsolete memory returns 400."""
+    async def test_unobsolete_active_memory_returns_422(self, http_client):
+        """POST unobsolete on a non-obsolete memory returns 422."""
         create_response = await http_client.post("/api/v1/memories", json={
             "title": "Still active",
             "content": "Never obsolete.",
@@ -332,7 +344,7 @@ class TestMemoryAPIUnobsolete:
         memory_id = create_response.json()["id"]
 
         response = await http_client.post(f"/api/v1/memories/{memory_id}/unobsolete")
-        assert response.status_code == 400
+        assert response.status_code == 422
         assert f"Memory {memory_id} is not obsolete" in response.json()["error"]
 
 

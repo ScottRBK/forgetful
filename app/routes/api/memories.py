@@ -396,17 +396,13 @@ def register(mcp: FastMCP):
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
         except InvalidStateTransitionError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return JSONResponse({"error": str(exc)}, status_code=422)
 
-        memory = await mcp.memory_service.get_memory(
-            user_id=user.id,
-            memory_id=memory_id,
-        )
-        if not memory:
+        if result.memory is None:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
 
         response = MemoryUpdateResponse(
-            **memory.model_dump(), plugin_warnings=result.plugin_warnings,
+            **result.memory.model_dump(), plugin_warnings=result.plugin_warnings,
         )
         return JSONResponse(response.model_dump(mode="json"))
 

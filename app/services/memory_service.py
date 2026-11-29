@@ -547,7 +547,9 @@ class MemoryService:
             plugin_warnings.append(self._write_plugin.after_save_unavailable(
                 "restore", NotFoundError(f"Memory {memory_id} not found after save"),
             ))
-        return MemoryLifecycleResult(success=True, plugin_warnings=plugin_warnings)
+        return MemoryLifecycleResult(
+            success=True, plugin_warnings=plugin_warnings, memory=restored,
+        )
 
     async def get_memory(
             self,

@@ -249,6 +249,18 @@ async def test_rest_unobsolete_warning_rejection_and_unavailability(plugin_app):
 
 
 @pytest.mark.parametrize("plugin_app", [True, False], indirect=True)
+async def test_rest_unobsolete_active_memory_returns_422(plugin_app):
+    _, _, http = plugin_app
+    created = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+    memory_id = created.json()["id"]
+
+    response = await http.post(f"/api/v1/memories/{memory_id}/unobsolete")
+
+    assert response.status_code == 422
+    assert f"Memory {memory_id} is not obsolete" in response.json()["error"]
+
+
+@pytest.mark.parametrize("plugin_app", [True, False], indirect=True)
 async def test_rest_delete_rejects_invalid_body_without_mutation(plugin_app):
     _, _, http = plugin_app
     created = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))

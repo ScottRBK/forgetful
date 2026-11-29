@@ -377,7 +377,7 @@ Before rejection/unavailability uses the same 400/503 responses as create. Succe
 return the restored memory as a flat object, with `plugin_warnings` only when nonempty; after-handler
 failures remain successful.
 
-Calling unobsolete on a memory that is still active returns 400. A missing or foreign memory returns
+Calling unobsolete on a memory that is still active returns 422. A missing or foreign memory returns
 404.
 
 **Response:** Flat restored memory object, with `plugin_warnings` only when nonempty (same shape as

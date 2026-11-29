@@ -110,6 +110,7 @@ class MemoryUpdateResult(BaseModel):
 class MemoryLifecycleResult(BaseModel):
     success: bool
     plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+    memory: Memory | None = None
 
 
 EntityOperation = Literal["create", "update", "delete"]
