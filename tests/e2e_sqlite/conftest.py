@@ -412,3 +412,9 @@ async def http_client(sqlite_app):
         transport = ASGITransport(app=asgi_app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             yield client
+
+
+@pytest.fixture
+def registered_routes(sqlite_app):
+    """Every HTTP route the app serves, so tests can assert coverage over all of them."""
+    return sqlite_app.http_app().routes

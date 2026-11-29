@@ -212,6 +212,11 @@ class Settings(BaseSettings):
     SKILL_ALLOWED_TOOLS_MAX_LENGTH: int = 2000
     SKILL_TAGS_MAX_COUNT: int = 10
 
+    # Write Capability Flag
+    # Gate REST writes and advertise the result on /.well-known. MCP and the CLI are
+    # deliberately exempt: they are the operator's own tooling, not a browser visitor.
+    REST_WRITES_ENABLED: bool = True
+
     # Provenance Defaults (auto-applied to all writes when set via MCP env config)
     ENCODING_AGENT: str = ""        # Software running the agent (e.g., "OpenCode")
     ENCODING_VERSION: str = ""      # Version of that software (e.g., "1.3.13")
