@@ -633,3 +633,38 @@ class TestSkillAPILinks:
         """GET /api/v1/skills/{id}/links returns 404 for non-existent skill."""
         response = await http_client.get("/api/v1/skills/999999/links")
         assert response.status_code == 404
+
+
+class TestSkillAPILengthErrors:
+    """A client cannot count characters, so a too-long string error states its length."""
+
+    @pytest.mark.asyncio
+    async def test_create_skill_long_content_error_states_its_length(self, http_client):
+        from app.config.settings import settings
+
+        limit = settings.SKILL_CONTENT_MAX_LENGTH
+        response = await http_client.post("/api/v1/skills", json={
+            "name": "long-skill", "description": "Too long",
+            "content": "x" * (limit + 3), "importance": 7,
+        })
+
+        assert response.status_code == 400
+        assert response.json()["error"] == (
+            f"content: String should have at most {limit} characters (got {limit + 3})"
+        )
+
+    @pytest.mark.asyncio
+    async def test_import_skill_long_description_error_states_its_length(self, http_client):
+        from app.config.settings import settings
+
+        limit = settings.SKILL_DESCRIPTION_MAX_LENGTH
+        skill_md = f"---\nname: long-import\ndescription: {'d' * (limit + 5)}\n---\n# Steps\n"
+
+        response = await http_client.post(
+            "/api/v1/skills/import", json={"skill_md": skill_md},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["error"] == (
+            f"description: String should have at most {limit} characters (got {limit + 5})"
+        )

@@ -16,6 +16,7 @@ from app.models.skill_models import SkillCreate, SkillUpdate
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
 from app.utils.bundle_validation import bundle_validation_message
+from app.utils.validation_errors import validation_message
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,9 @@ def register(mcp: FastMCP):
             body = await request.json()
             skill_data = SkillCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_message(e, root=e.title)}, status_code=400,
+            )
 
         try:
             skill = await mcp.skill_service.create_skill(
@@ -212,7 +215,9 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = SkillUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_message(e, root=e.title)}, status_code=400,
+            )
 
         try:
             skill = await mcp.skill_service.update_skill(
@@ -287,9 +292,11 @@ def register(mcp: FastMCP):
                 project_id=project_id,
                 importance=importance,
             )
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
         except ValidationError as e:
+            return JSONResponse(
+                {"error": validation_message(e, root=e.title)}, status_code=400,
+            )
+        except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)

@@ -2165,6 +2165,10 @@ For validation errors (400), the error may contain detailed field-level errors:
 }
 ```
 
+A message for a string that is too long also states the length that was sent, for example
+`"String should have at most 2000 characters (got 2409)"`. MCP tool validation errors
+include the same message, and so do CLI errors.
+
 
 ### Plan write policy and secondary task outcomes
 
