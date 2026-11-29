@@ -685,8 +685,9 @@ cancellation still propagates.
 Successful create, update, obsolete, and restore responses add `plugin_warnings` only when
 nonempty, in before-then-after order. Each entry has `outcome="warn"`, `message`, and optional
 `code` (null when absent). Create preserves its normal fields, including `obsolete_matches`;
-update stays flat; lifecycle tools and REST DELETE retain `{"success": true}` plus any warnings.
-There is no new REST restore endpoint. Reads, queries, and events have no transient warnings.
+update stays flat; lifecycle tools and the REST lifecycle routes (`DELETE` obsolete, `POST
+.../restore`) retain `{"success": true}` plus any warnings.
+Reads, queries, and events have no transient warnings.
 The human memory-save CLI shows warnings alongside success; JSON includes them in the payload.
 
 Before-save rejections exit nonzero. MCP/local CLI use `WRITE_PLUGIN_REJECTED: <message>` or

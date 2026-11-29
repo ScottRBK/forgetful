@@ -241,8 +241,9 @@ retries, delivery guarantees, duplicate prevention, merging, or link/entity hook
 
 `app/routes/write_plugin_responses.py` combines nonempty-only before/after warnings. Create/update
 shapes stay intact; lifecycle results use an internal success/warnings model, unwrapped to
-`{"success": true}` plus optional warnings by live MCP/local CLI and REST DELETE. No REST restore
-route is added. Stored/read memories and event payloads have no transient warnings. Before errors
+`{"success": true}` plus optional warnings by live MCP/local CLI and both REST lifecycle routes
+(`DELETE` to obsolete, `POST .../restore`). Stored/read memories and event payloads have no
+transient warnings. Before errors
 remain `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` through MCP/CLI and 400/503 through REST.
 REST DELETE validates supplied lifecycle field types before the service call, with or without a
 plugin; absent-body defaults are preserved.

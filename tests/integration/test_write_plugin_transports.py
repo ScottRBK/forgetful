@@ -212,6 +212,58 @@ async def test_rest_delete_warning_rejection_and_unavailability(plugin_app):
         assert saved["is_obsolete"] is (status == 200)
 
 
+@pytest.mark.parametrize("tags,status,error", [
+    ([], 200, None),
+    (["restore_warn", "post_warn"], 200, None),
+    (["restore_blocked"], 400, "Keep this state."),
+    (["restore_error"], 503, "Memory Write Plugin unavailable."),
+])
+async def test_rest_restore_warning_rejection_and_unavailability(
+    plugin_app, tags, status, error,
+):
+    _, _, http = plugin_app
+    created = await http.post(
+        "/api/v1/memories", json=data(tags).model_dump(exclude_unset=True),
+    )
+    path = f"/api/v1/memories/{created.json()['id']}"
+    obsolete = await http.request("DELETE", path, json={"reason": "Old fact"})
+    assert obsolete.status_code == 200
+
+    response = await http.post(f"{path}/restore")
+
+    assert response.status_code == status
+    if error:
+        assert response.json() == {"error": error}
+    elif tags:
+        assert response.json()["success"] is True
+        assert [w["message"] for w in response.json()["plugin_warnings"]] == [
+            "Check the lifecycle change.", "Review saved memory.",
+        ]
+    else:
+        assert response.json() == {"success": True}
+    saved = (await http.get(path)).json()
+    assert saved["is_obsolete"] is (status != 200)
+
+
+async def test_rest_restore_refuses_active_memory_without_running_the_plugin(
+    plugin_app, plugin_runtime,
+):
+    """An invalid restore is rejected before the lifecycle policy sees it."""
+    import importlib
+
+    _, _, http = plugin_app
+    created = await http.post(
+        "/api/v1/memories", json=data(["restore_warn"]).model_dump(exclude_unset=True),
+    )
+
+    response = await http.post(f"/api/v1/memories/{created.json()['id']}/restore")
+
+    assert response.status_code == 422
+    assert response.json() == {"error": f"Memory {created.json()['id']} is not obsolete"}
+    calls = importlib.import_module(plugin_runtime).calls
+    assert [call.operation for call in calls if call.operation == "restore"] == []
+
+
 @pytest.mark.parametrize("plugin_app", [True, False], indirect=True)
 async def test_rest_delete_rejects_invalid_body_without_mutation(plugin_app):
     _, _, http = plugin_app

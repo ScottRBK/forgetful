@@ -887,3 +887,41 @@ class TestActivityAPIEntity:
         event = data["events"][0]
         assert event["entity_type"] == "entity_relationship"
         assert event["action"] == "deleted"
+
+
+@pytest.mark.e2e
+async def test_restore_appends_updated_event_and_keeps_the_deletion(
+    http_client, wait_for_events,
+):
+    """Restoring records an update; the obsolete event keeps the archived snapshot."""
+    created = await http_client.post("/api/v1/memories", json={
+        "title": "Audit trail restore",
+        "content": "Archive then restore, keeping both entries.",
+        "context": "Audit trail for the restore route",
+        "keywords": ["audit-restore"],
+        "tags": ["test"],
+        "importance": 5,
+    })
+    memory_id = created.json()["id"]
+    path = f"/api/v1/memories/{memory_id}"
+
+    await http_client.request("DELETE", path, json={"reason": "Archived by mistake"})
+    await wait_for_events()
+    await http_client.post(f"{path}/restore")
+    await wait_for_events()
+
+    response = await http_client.get(
+        f"/api/v1/activity?entity_type=memory&entity_id={memory_id}",
+    )
+    assert response.status_code == 200
+    events = response.json()["events"]
+    actions = [event["action"] for event in events]
+
+    assert actions.count("deleted") == 1
+    assert actions.count("updated") == 1
+    deleted = next(event for event in events if event["action"] == "deleted")
+    # The deletion event records the pre-obsolete row plus the submitted reason.
+    assert deleted["snapshot"]["obsolete_reason"] == "Archived by mistake"
+    updated = next(event for event in events if event["action"] == "updated")
+    assert updated["snapshot"]["is_obsolete"] is False
+    assert updated["snapshot"]["obsolete_reason"] is None

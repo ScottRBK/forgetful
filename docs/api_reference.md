@@ -370,6 +370,34 @@ whether or not a plugin is configured.
 }
 ```
 
+### POST /api/v1/memories/{id}/restore
+
+Undo a soft delete. Clears `is_obsolete`, `obsolete_reason`, `superseded_by` and `obsoleted_at`, so
+the memory returns to list, search and graph results. No request body is read.
+
+This is the same transition the `unobsolete_memory` MCP tool performs. Restoring a memory that is
+not obsolete is refused rather than treated as a no-op, because a caller asking for that write
+holds a stale view of the memory. The embedding and the memory's links are left untouched.
+
+Registered `restore` handlers run in both plugin phases, with the same 400/503 responses as the
+other write routes and the same `plugin_warnings` field on success. A memory that does not exist
+returns 404; a memory that is not obsolete returns 422 with the reason.
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+Warnings appear only when a plugin supplies them:
+```json
+{
+  "success": true,
+  "plugin_warnings": [{"outcome": "warn", "message": "Review this memory's state.", "code": null}]
+}
+```
+
 ### POST /api/v1/memories/search
 
 Semantic search across memories.

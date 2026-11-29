@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.exceptions import (
+    InvalidStateTransitionError,
     NotFoundError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
@@ -365,6 +366,43 @@ def register(mcp: FastMCP):
 
         if not result.success:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
+
+        return JSONResponse(MemoryLifecycleResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump(mode="json"))
+
+    @mcp.custom_route("/api/v1/memories/{memory_id}/restore", methods=["POST"])
+    async def restore_memory(request: Request) -> JSONResponse:
+        """Undo a soft delete, returning the memory to lists and search results.
+
+        The same lifecycle transition the unobsolete_memory tool performs: the obsolete flag,
+        reason, superseding memory and obsolescence timestamp are all cleared. Restoring a
+        memory that is not obsolete is a state error, not a silent no-op, matching the tool.
+        No request body is read.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            memory_id = parse_path_int(request, "memory_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            result = await mcp.memory_service.unobsolete_memory(
+                user_id=user.id,
+                memory_id=memory_id,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except NotFoundError:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
+        except InvalidStateTransitionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
 
         return JSONResponse(MemoryLifecycleResponse(
             success=result.success, plugin_warnings=result.plugin_warnings,

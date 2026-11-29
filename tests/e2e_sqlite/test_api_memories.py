@@ -272,6 +272,84 @@ class TestMemoryAPIDelete:
         assert get_response.json()["obsolete_reason"] == "Test deletion"
 
 
+class TestMemoryAPIRestore:
+    """Test POST /api/v1/memories/{id}/restore against the obsolete memory contract."""
+
+    PAYLOAD = {
+        "title": "Restorable deployment checklist",
+        "content": "Roll back the queue consumer before the schema change.",
+        "context": "Testing the restore round trip",
+        "keywords": ["restore-round-trip"],
+        "tags": ["test"],
+        "importance": 6,
+    }
+    SEARCH = {
+        "query": "restore-round-trip queue consumer rollback",
+        "query_context": "Checking restore visibility in search",
+        "k": 5,
+    }
+
+    @pytest.mark.asyncio
+    async def test_restore_returns_memory_to_lists_and_search(self, http_client):
+        """Obsolete, restore, and the memory is active and searchable again."""
+        created = await http_client.post("/api/v1/memories", json=self.PAYLOAD)
+        memory_id = created.json()["id"]
+        path = f"/api/v1/memories/{memory_id}"
+
+        obsolete = await http_client.request(
+            "DELETE", path, json={"reason": "Archived by mistake", "superseded_by": None},
+        )
+        assert obsolete.status_code == 200
+        listed = await http_client.get("/api/v1/memories")
+        assert memory_id not in [m["id"] for m in listed.json()["memories"]]
+        hidden = await http_client.post("/api/v1/memories/search", json=self.SEARCH)
+        assert hidden.status_code == 200
+        assert memory_id not in [m["id"] for m in hidden.json()["primary_memories"]]
+
+        restored = await http_client.post(f"{path}/restore")
+        assert restored.status_code == 200
+        assert restored.json() == {"success": True}
+
+        memory = (await http_client.get(path)).json()
+        assert memory["is_obsolete"] is False
+        assert memory["obsolete_reason"] is None
+        assert memory["superseded_by"] is None
+        assert memory["obsoleted_at"] is None
+
+        listed = await http_client.get("/api/v1/memories")
+        assert memory_id in [m["id"] for m in listed.json()["memories"]]
+        found = await http_client.post("/api/v1/memories/search", json=self.SEARCH)
+        assert found.status_code == 200
+        assert memory_id in [m["id"] for m in found.json()["primary_memories"]]
+
+    @pytest.mark.asyncio
+    async def test_restore_refuses_active_memory_instead_of_no_op(self, http_client):
+        """A memory that was never obsolete is refused with 422, as the tool refuses it.
+
+        The MCP tool raises an invalid state transition error rather than reporting success
+        without changing anything, so the endpoint does the same: a caller that restores an
+        active memory has a stale view and should not be told the write happened.
+        """
+        created = await http_client.post("/api/v1/memories", json=self.PAYLOAD)
+        memory_id = created.json()["id"]
+
+        response = await http_client.post(f"/api/v1/memories/{memory_id}/restore")
+
+        assert response.status_code == 422
+        assert response.json() == {"error": f"Memory {memory_id} is not obsolete"}
+        memory = (await http_client.get(f"/api/v1/memories/{memory_id}")).json()
+        assert memory["is_obsolete"] is False
+        assert memory["obsolete_reason"] is None
+
+    @pytest.mark.asyncio
+    async def test_restore_unknown_memory_returns_not_found(self, http_client):
+        """Restoring a memory that does not exist returns the sibling 404 shape."""
+        response = await http_client.post("/api/v1/memories/99999/restore")
+
+        assert response.status_code == 404
+        assert response.json() == {"error": "Memory not found"}
+
+
 class TestMemoryAPISearch:
     """Test POST /api/v1/memories/search endpoint."""
 
