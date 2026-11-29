@@ -22,6 +22,7 @@ from app.models.document_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     DocumentDeleteResponse,
     DocumentWriteResponse,
@@ -110,6 +111,7 @@ def register(mcp: FastMCP):
         return JSONResponse(document.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/documents", methods=["POST"])
+    @writes_enabled_only
     async def create_document(request: Request) -> JSONResponse:
         """Create a new document."""
         try:
@@ -141,6 +143,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_document(request: Request) -> JSONResponse:
         """Update an existing document."""
         try:
@@ -178,6 +181,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_document(request: Request) -> JSONResponse:
         """Delete a document."""
         try:

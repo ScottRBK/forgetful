@@ -28,6 +28,7 @@ from app.models.plan_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.plan_plugin_responses import (
     PlanningDeleteResponse,
     TaskTransitionResponse,
@@ -101,6 +102,7 @@ def register(mcp: FastMCP):
         return JSONResponse(task.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/tasks", methods=["POST"])
+    @writes_enabled_only
     async def create_task(request: Request) -> JSONResponse:
         """Create task with inline criteria + dependency_ids."""
         try:
@@ -126,6 +128,7 @@ def register(mcp: FastMCP):
         return JSONResponse(task.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/tasks/{task_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_task(request: Request) -> JSONResponse:
         """Update task metadata (not state)."""
         try:
@@ -152,6 +155,7 @@ def register(mcp: FastMCP):
         return JSONResponse(task.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/tasks/{task_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_task(request: Request) -> JSONResponse:
         """Delete task."""
         try:
@@ -170,6 +174,7 @@ def register(mcp: FastMCP):
         return JSONResponse(payload.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/transition", methods=["POST"])
+    @writes_enabled_only
     async def transition_task(request: Request) -> JSONResponse:
         """Transition task state. Body: {state, version}."""
         try:
@@ -208,6 +213,7 @@ def register(mcp: FastMCP):
         return JSONResponse(payload.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/claim", methods=["POST"])
+    @writes_enabled_only
     async def claim_task(request: Request) -> JSONResponse:
         """Claim task. Body: {agent_id, version}."""
         try:
@@ -247,6 +253,7 @@ def register(mcp: FastMCP):
     # ---- Criteria endpoints ----
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/criteria", methods=["POST"])
+    @writes_enabled_only
     async def add_criterion(request: Request) -> JSONResponse:
         """Add criterion to task."""
         try:
@@ -277,6 +284,7 @@ def register(mcp: FastMCP):
         return JSONResponse(criterion.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/criteria/{criterion_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_criterion(request: Request) -> JSONResponse:
         """Update criterion (set met)."""
         try:
@@ -305,6 +313,7 @@ def register(mcp: FastMCP):
         return JSONResponse(criterion.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/criteria/{criterion_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_criterion(request: Request) -> JSONResponse:
         """Delete criterion."""
         try:
@@ -326,6 +335,7 @@ def register(mcp: FastMCP):
     # ---- Dependency endpoints ----
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/dependencies", methods=["POST"])
+    @writes_enabled_only
     async def add_dependency(request: Request) -> JSONResponse:
         """Add dependency. Body: {depends_on_task_id}."""
         try:
@@ -360,6 +370,7 @@ def register(mcp: FastMCP):
         return JSONResponse(dep.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/dependencies/{depends_on_task_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def remove_dependency(request: Request) -> JSONResponse:
         """Remove dependency."""
         try:
