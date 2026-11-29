@@ -212,6 +212,42 @@ async def test_rest_delete_warning_rejection_and_unavailability(plugin_app):
         assert saved["is_obsolete"] is (status == 200)
 
 
+async def test_rest_unobsolete_warning_rejection_and_unavailability(plugin_app):
+    _, _, http = plugin_app
+    for tags, status, error in [
+        ([], 200, None),
+        (["restore_warn", "post_warn"], 200, None),
+        (["restore_blocked"], 400, "Keep this state."),
+        (["restore_error"], 503, "Memory Write Plugin unavailable."),
+    ]:
+        created = await http.post(
+            "/api/v1/memories", json=data(tags).model_dump(exclude_unset=True),
+        )
+        memory_id = created.json()["id"]
+        delete_response = await http.request(
+            "DELETE", f"/api/v1/memories/{memory_id}", json={"reason": "Old fact"},
+        )
+        assert delete_response.status_code == 200
+
+        response = await http.post(f"/api/v1/memories/{memory_id}/unobsolete")
+
+        assert response.status_code == status
+        if error:
+            assert response.json() == {"error": error}
+        elif tags:
+            body = response.json()
+            assert body["id"] == memory_id
+            assert body["is_obsolete"] is False
+            assert len(body["plugin_warnings"]) == 2
+        else:
+            body = response.json()
+            assert body["id"] == memory_id
+            assert body["is_obsolete"] is False
+            assert "plugin_warnings" not in body
+        saved = (await http.get(f"/api/v1/memories/{memory_id}")).json()
+        assert saved["is_obsolete"] is not (status == 200)
+
+
 @pytest.mark.parametrize("plugin_app", [True, False], indirect=True)
 async def test_rest_delete_rejects_invalid_body_without_mutation(plugin_app):
     _, _, http = plugin_app

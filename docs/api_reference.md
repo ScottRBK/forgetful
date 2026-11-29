@@ -370,6 +370,19 @@ whether or not a plugin is configured.
 }
 ```
 
+### POST /api/v1/memories/{id}/unobsolete
+
+Restore a memory previously marked obsolete. Registered `restore` handlers run in both phases.
+Before rejection/unavailability uses the same 400/503 responses as create. Successful responses
+return the restored memory as a flat object, with `plugin_warnings` only when nonempty; after-handler
+failures remain successful.
+
+Calling unobsolete on a memory that is still active returns 400. A missing or foreign memory returns
+404.
+
+**Response:** Flat restored memory object, with `plugin_warnings` only when nonempty (same shape as
+PUT /api/v1/memories/{id}).
+
 ### POST /api/v1/memories/search
 
 Semantic search across memories.

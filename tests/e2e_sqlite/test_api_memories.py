@@ -272,6 +272,70 @@ class TestMemoryAPIDelete:
         assert get_response.json()["obsolete_reason"] == "Test deletion"
 
 
+class TestMemoryAPIUnobsolete:
+    """Test POST /api/v1/memories/{id}/unobsolete endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_unobsolete_restores_memory(self, http_client):
+        """POST unobsolete after DELETE restores list visibility and clears obsolete fields."""
+        payload = {
+            "title": "Memory to Restore",
+            "content": "Content to obsolete then restore.",
+            "context": "Testing unobsolete",
+            "keywords": ["restore"],
+            "tags": ["test"],
+            "importance": 7,
+        }
+        create_response = await http_client.post("/api/v1/memories", json=payload)
+        memory_id = create_response.json()["id"]
+
+        delete_response = await http_client.request(
+            "DELETE",
+            f"/api/v1/memories/{memory_id}",
+            json={"reason": "Test deletion before restore"},
+        )
+        assert delete_response.status_code == 200
+
+        list_response = await http_client.get("/api/v1/memories")
+        assert memory_id not in [m["id"] for m in list_response.json()["memories"]]
+
+        response = await http_client.post(f"/api/v1/memories/{memory_id}/unobsolete")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["id"] == memory_id
+        assert body["is_obsolete"] is False
+        assert body["obsolete_reason"] is None
+        assert body["superseded_by"] is None
+        assert "plugin_warnings" not in body
+
+        list_response = await http_client.get("/api/v1/memories")
+        assert memory_id in [m["id"] for m in list_response.json()["memories"]]
+
+    @pytest.mark.asyncio
+    async def test_unobsolete_missing_memory_returns_404(self, http_client):
+        """POST unobsolete returns 404 for an unknown memory id."""
+        response = await http_client.post("/api/v1/memories/99999/unobsolete")
+        assert response.status_code == 404
+        assert response.json() == {"error": "Memory not found"}
+
+    @pytest.mark.asyncio
+    async def test_unobsolete_active_memory_returns_400(self, http_client):
+        """POST unobsolete on a non-obsolete memory returns 400."""
+        create_response = await http_client.post("/api/v1/memories", json={
+            "title": "Still active",
+            "content": "Never obsolete.",
+            "context": "Testing unobsolete negative",
+            "keywords": ["active"],
+            "tags": ["test"],
+            "importance": 5,
+        })
+        memory_id = create_response.json()["id"]
+
+        response = await http_client.post(f"/api/v1/memories/{memory_id}/unobsolete")
+        assert response.status_code == 400
+        assert f"Memory {memory_id} is not obsolete" in response.json()["error"]
+
+
 class TestMemoryAPISearch:
     """Test POST /api/v1/memories/search endpoint."""
 

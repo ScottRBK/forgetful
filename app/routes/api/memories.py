@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.exceptions import (
+    InvalidStateTransitionError,
     NotFoundError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
@@ -369,6 +370,45 @@ def register(mcp: FastMCP):
         return JSONResponse(MemoryLifecycleResponse(
             success=result.success, plugin_warnings=result.plugin_warnings,
         ).model_dump(mode="json"))
+
+    @mcp.custom_route("/api/v1/memories/{memory_id}/unobsolete", methods=["POST"])
+    async def unobsolete_memory(request: Request) -> JSONResponse:
+        """Restore a memory previously marked obsolete (undo soft delete)."""
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            memory_id = parse_path_int(request, "memory_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            result = await mcp.memory_service.unobsolete_memory(
+                user_id=user.id,
+                memory_id=memory_id,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        except NotFoundError:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
+        except InvalidStateTransitionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+        memory = await mcp.memory_service.get_memory(
+            user_id=user.id,
+            memory_id=memory_id,
+        )
+        if not memory:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
+
+        response = MemoryUpdateResponse(
+            **memory.model_dump(), plugin_warnings=result.plugin_warnings,
+        )
+        return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/memories/search", methods=["POST"])
     async def search_memories(request: Request) -> JSONResponse:
