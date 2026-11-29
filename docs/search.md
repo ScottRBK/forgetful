@@ -33,7 +33,9 @@ cross-encoder reranking.
 
 `query_memory` searches by vector similarity. When reranking is enabled and more
 than `k` candidates are returned, a cross-encoder reranks them using `query` and
-`query_context`. That dense-only path is the default.
+`query_context`. `query_context` is required for MCP and the CLI, and optional on the
+REST endpoint, where a caller such as a search box may have no reason to give. Without
+it the cross-encoder scores the query alone. That dense-only path is the default.
 
 ## Hybrid search (opt-in)
 

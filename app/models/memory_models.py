@@ -400,11 +400,16 @@ class MemoryQueryRequest(BaseModel):
         min_length=1,
         description="Natural language query for semantic search (e.g., 'Python logging best practices')",
     )
-    query_context: str = Field(
-        ...,
-        min_length=1,
-        description="Contextual reasoning behind why you are searching for this information",
+    query_context: str | None = Field(
+        None,
+        description=(
+            "Optional context explaining why you are searching for this information. "
+            "An agent can state the reasoning behind a search, which is appended to the rerank "
+            "query and can sharpen the ranking. Omit it when there is no such reasoning to give, "
+            "for example a search box: the query is then reranked on its own."
+        ),
     )
+
     k: int = Field(
         3,
         ge=1,
@@ -443,6 +448,23 @@ class MemoryQueryRequest(BaseModel):
         False,
         description="Opt out flag to exclude memories from being retrieved from outside of the project",
     )
+
+    @field_validator("query_context")
+    @classmethod
+    def normalise_query_context(cls, value: str | None) -> str | None:
+        """Treat a context that says nothing as absent.
+
+        Everything downstream tests this field for truthiness before composing
+        the rerank query, so a whitespace-only value would be appended to the
+        query as if it carried meaning, and would be written to the activity
+        trail as though the caller had given a reason. Normalising here keeps
+        one definition of blank for the REST, MCP and CLI paths.
+        """
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
 
 class LinkedMemory(BaseModel):
     """Memory with linked context"""

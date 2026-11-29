@@ -36,7 +36,9 @@ Get any operation's schema at runtime: `how_to_use_forgetful_tool` (MCP) or
 `query_context` is a required parameter alongside `query`; the call errors without it.
 The vector search embeds `query` alone. When cross-encoder reranking runs, it also uses
 `query_context` to refine the ranking. Include exact identifiers in `query` when they
-matter, but search does not guarantee literal matches.
+matter, but search does not guarantee literal matches. A fixed string, or one that
+does not describe this search, changes the ranking without adding information, so write
+the actual reason rather than a placeholder.
 
 Done when: both `query` and `query_context` are written, not just a bare keyword.
 
