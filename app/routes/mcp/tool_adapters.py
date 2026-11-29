@@ -295,8 +295,8 @@ class MemoryToolAdapters:
     async def query_memory(
         self,
         query: str,
-        query_context: str,
         ctx: Context,
+        query_context: str | None = None,
         k: int = 3,
         include_links: bool = True,
         max_links_per_primary: int = 5,
@@ -307,6 +307,16 @@ class MemoryToolAdapters:
     ) -> MemoryQueryResult | MemoryQueryCompactResult:
         """Adapter for query_memory tool"""
         response_format = require_query_memory_response_format(response_format)
+        # Required rather than optional here: an agent is the caller that can state a
+        # reason, and the shared model now accepts None for REST. execute_forgetful_tool
+        # passes arguments without annotation checks, so an explicit null or a non-string
+        # can reach this guard, as can an omitted argument now that it defaults to None.
+        # Reject every form that carries no reason with the one validation error, rather
+        # than failing on a missing argument or on calling a string method on None.
+        if not isinstance(query_context, str) or not query_context.strip():
+            raise ToolError(
+                "VALIDATION_ERROR: query_context must explain why the search is being performed",
+            )
 
         logger.info(
             "MCP Tool -> query_memory",
