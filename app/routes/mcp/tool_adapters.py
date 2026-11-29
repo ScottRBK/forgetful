@@ -294,6 +294,13 @@ class MemoryToolAdapters:
     ) -> MemoryQueryResult | MemoryQueryCompactResult:
         """Adapter for query_memory tool"""
         response_format = require_query_memory_response_format(response_format)
+        # Required rather than optional here: an agent is the caller that can state a
+        # reason, and the shared model now accepts None for REST. Reject the blank forms
+        # the model would normalise away so an agent cannot skip the reason silently.
+        if not query_context.strip():
+            raise ToolError(
+                "VALIDATION_ERROR: query_context must explain why the search is being performed",
+            )
 
         logger.info(
             "MCP Tool -> query_memory",

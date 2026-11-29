@@ -47,7 +47,8 @@ Done when: the angles are listed before any query runs.
 
 `query_memory` per angle — `query` and `query_context` are both required, and
 `query_context` should carry the task's intent (per `forgetful-recall`: reads cross-project
-by default, identifiers verbatim, `truncated` handled). Skills referenced by name in this
+by default, identifiers verbatim, `truncated` handled). A placeholder or a fixed string
+reorders results without adding information, so state this angle's intent. Skills referenced by name in this
 skill resolve via `search_skills` → `export_skill` when not already available. Track which
 angles hit and which came up dry.
 

@@ -381,12 +381,33 @@ class TestMemoryAPISearch:
         assert data["query"] == "python logging async"
 
     @pytest.mark.asyncio
-    async def test_search_invalid_body(self, http_client):
-        """POST /api/v1/memories/search returns 400 for invalid body."""
-        # Missing required query_context
+    async def test_search_omitted_context_is_accepted(self, http_client):
+        """A search box with no reason to give is not an invalid request."""
+        create_response = await http_client.post("/api/v1/memories", json={
+            "title": "Python Logging Best Practices",
+            "content": "Use QueueHandler for async logging to prevent blocking.",
+            "context": "Documenting Python logging patterns",
+            "keywords": ["python", "logging", "async"],
+            "tags": ["pattern"],
+            "importance": 8,
+        })
+        assert create_response.status_code in (200, 201), create_response.text
+
         response = await http_client.post(
             "/api/v1/memories/search",
-            json={"query": "test"},
+            json={"query": "python logging async", "k": 5},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["primary_memories"]
+
+    @pytest.mark.asyncio
+    async def test_search_invalid_body(self, http_client):
+        """POST /api/v1/memories/search returns 400 for an invalid body."""
+        # Missing the query itself, which remains required
+        response = await http_client.post(
+            "/api/v1/memories/search",
+            json={"query_context": "looking for something"},
         )
         assert response.status_code == 400
 
