@@ -11,7 +11,7 @@ from test_write_plugin_runtime import plugin_runtime as plugin_runtime
 
 from app.bootstrap import build_runtime, dispose_runtime
 from app.config.settings import settings
-from app.routes.api import memories
+from app.routes.api import capabilities, memories
 from app.routes.mcp import meta_tools
 
 
@@ -36,6 +36,9 @@ async def plugin_app(plugin_runtime, request, monkeypatch):
     app = FastMCP("Write Plugin test", lifespan=lifespan)
     meta_tools.register(app)
     memories.register(app)
+    # Discovery is registered here so a test can compare what the instance advertises
+    # with what the write boundary actually does.
+    capabilities.register(app)
     async with Client(app) as client:
         async with AsyncClient(
             transport=ASGITransport(app=app.http_app(), raise_app_exceptions=False),
@@ -342,3 +345,32 @@ async def test_live_after_save_warnings_preserve_create_and_update_success(plugi
         saved = await execute(client, "get_memory", {"memory_id": created["id"]})
         assert saved["importance"] == 8
         assert "plugin_warnings" not in saved
+
+
+async def test_write_capability_gate_refuses_rest_writes(plugin_app, monkeypatch):
+    """With write controls off the REST surface refuses, before the plugin is consulted."""
+    _, _, http = plugin_app
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", False)
+
+    advertised = await http.get("/.well-known")
+    refused = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+
+    assert advertised.status_code == 200
+    assert advertised.json()["capabilities"]["rest_writes"] is False
+    assert refused.status_code == 403
+    assert refused.json() == {"error": "Writes are disabled on this instance"}
+
+
+async def test_enabling_writes_leaves_the_plugin_as_the_boundary(plugin_app, monkeypatch):
+    """The gate allows the request; operator policy still decides what it may do."""
+    _, _, http = plugin_app
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", True)
+
+    accepted = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+    rejected = await http.post(
+        "/api/v1/memories", json=data(["blocked"]).model_dump(exclude_unset=True),
+    )
+
+    assert accepted.status_code == 201, accepted.text[:300]
+    assert rejected.status_code == 400
+    assert rejected.json()["error"] == "Remove the blocked tag."

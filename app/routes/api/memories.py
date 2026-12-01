@@ -28,6 +28,7 @@ from app.models.memory_models import (
 )
 from app.models.write_plugin_models import MemoryLinkResult
 from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     MemoryCreateWriteResponse,
     MemoryLifecycleResponse,
@@ -237,6 +238,7 @@ def register(mcp: FastMCP):
         return JSONResponse(memory.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/memories", methods=["POST"])
+    @writes_enabled_only
     async def create_memory(request: Request) -> JSONResponse:
         """Create a new memory."""
         try:
@@ -287,6 +289,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/memories/{memory_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_memory(request: Request) -> JSONResponse:
         """Update an existing memory."""
         try:
@@ -332,6 +335,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/memories/{memory_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_memory(request: Request) -> JSONResponse:
         """Mark a memory as obsolete (soft delete)."""
         try:
@@ -373,6 +377,7 @@ def register(mcp: FastMCP):
         ).model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/memories/{memory_id}/restore", methods=["POST"])
+    @writes_enabled_only
     async def restore_memory(request: Request) -> JSONResponse:
         """Undo a soft delete, returning the memory to lists and search results.
 
@@ -433,6 +438,7 @@ def register(mcp: FastMCP):
         return JSONResponse(result.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/memories/{memory_id}/links", methods=["POST"])
+    @writes_enabled_only
     async def link_memories(request: Request) -> JSONResponse:
         """Link memories together (appends to existing links)."""
         try:
@@ -519,6 +525,7 @@ def register(mcp: FastMCP):
         })
 
     @mcp.custom_route("/api/v1/memories/{memory_id}/links/{target_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_memory_link(request: Request) -> JSONResponse:
         """Remove a specific link between memories."""
         try:

@@ -25,6 +25,7 @@ from app.models.entity_models import (
     EntityUpdate,
 )
 from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     EntityDeleteResponse,
     EntityRelationshipWriteResponse,
@@ -139,6 +140,7 @@ def register(mcp: FastMCP):
         return JSONResponse(entity.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities", methods=["POST"])
+    @writes_enabled_only
     async def create_entity(request: Request) -> JSONResponse:
         """Create a new entity."""
         try:
@@ -168,6 +170,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/entities/{entity_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_entity(request: Request) -> JSONResponse:
         """Update an existing entity."""
         try:
@@ -205,6 +208,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities/{entity_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_entity(request: Request) -> JSONResponse:
         """Delete an entity."""
         try:
@@ -279,6 +283,7 @@ def register(mcp: FastMCP):
 
     # Entity-Memory Links
     @mcp.custom_route("/api/v1/entities/{entity_id}/memories", methods=["POST"])
+    @writes_enabled_only
     async def link_entity_to_memory(request: Request) -> JSONResponse:
         """Link an entity to a memory."""
         try:
@@ -312,6 +317,7 @@ def register(mcp: FastMCP):
         return JSONResponse({"success": success})
 
     @mcp.custom_route("/api/v1/entities/{entity_id}/memories/{memory_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def unlink_entity_from_memory(request: Request) -> JSONResponse:
         """Remove link between entity and memory."""
         try:
@@ -394,6 +400,7 @@ def register(mcp: FastMCP):
         })
 
     @mcp.custom_route("/api/v1/entities/{entity_id}/relationships", methods=["POST"])
+    @writes_enabled_only
     async def create_entity_relationship(request: Request) -> JSONResponse:
         """Create a relationship between entities."""
         try:
@@ -433,6 +440,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/entities/relationships/{relationship_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_entity_relationship(request: Request) -> JSONResponse:
         """Update an entity relationship."""
         try:
@@ -471,6 +479,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities/relationships/{relationship_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_entity_relationship(request: Request) -> JSONResponse:
         """Delete an entity relationship."""
         try:
