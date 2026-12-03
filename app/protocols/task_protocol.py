@@ -39,15 +39,20 @@ class TaskRepository(Protocol):
     async def list_tasks_page(
         self,
         user_id: UUID,
-        plan_id: int,
+        plan_id: int | None,
         state: TaskState | None = None,
         priority: TaskPriority | None = None,
         assigned_agent: str | None = None,
         *,
         limit: int,
         offset: int,
+        task_ids: list[int] | None = None,
     ) -> tuple[list[TaskSummary], int]:
-        """Return a bounded summary page and the full matching count."""
+        """Return a bounded summary page and the full matching count.
+
+        plan_id and task_ids are both optional, but at least one is required;
+        without either the query would span every task the caller owns.
+        """
         ...
 
     async def list_tasks_for_user(
