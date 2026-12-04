@@ -670,7 +670,8 @@ Store a reusable code snippet.
 - `version` (optional): Version string
 
 **Returns:**
-- Created artifact with `code_artifact_id`
+- Flat artifact object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -751,7 +752,8 @@ Update code artifact (PATCH semantics).
 - `title`, `content`, `language`, `description`, `tags`, `framework`, `version` (all optional)
 
 **Returns:**
-- Updated artifact object
+- Flat artifact object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -773,7 +775,8 @@ Delete code artifact (cascades memory associations).
 - `code_artifact_id` (required): Artifact ID
 
 **Returns:**
-- Confirmation of deletion
+- Dict with `success`, `deleted_id`, and `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
