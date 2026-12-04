@@ -805,6 +805,37 @@ REST relationship writes add `plugin_warnings` only when nonempty; rejections re
 unavailable before-save returns 503. MCP and local CLI use `WRITE_PLUGIN_REJECTED: <message>` or
 `WRITE_PLUGIN_UNAVAILABLE: Entity Relationship Plugin unavailable.`
 
+### Code Artifact Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `CODE_ARTIFACT_WRITE_PLUGIN` | empty | Importable `module:object` containing a `CodeArtifactPlugin` |
+| `CODE_ARTIFACT_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `CODE_ARTIFACT_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to code artifact `create`, `update`, and `delete` through
+`CodeArtifactService`. Context types are `CodeArtifactWriteRequest`,
+`CodeArtifactSavedRequest`, and `CodeArtifactDeletedRequest`. Delete before-save uses
+`CodeArtifactDeleteSubmission`; `proposed` is `None` for delete. On update, `proposed` is a
+complete `CodeArtifactCreate` merged from the stored row and the patch and validated, so a
+null in a required field fails while the context is assembled.
+Missing artifacts on delete still call the repository (no plugin). No-op updates skip the plugin
+but still run the repository update. A before-save allow decision does not bypass repository
+ownership checks. Skill bundle import creates code artifacts through
+`SkillRepository.create_skill_bundle`, not `CodeArtifactService`, so the Code Artifact Plugin is
+not invoked for those rows.
+
+Deleting a code artifact row cascades at the database:
+
+| Table | Column | On artifact delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_code_artifact_association` | `code_artifact_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_code_artifact_association` | `code_artifact_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `code_artifact_id` | set to `NULL` (`ON DELETE SET NULL`) | no |
+
+Those indirect changes do not invoke the plugin.
+
 ## Memory Configuration
 
 These settings control the atomic memory system's behavior and constraints.
