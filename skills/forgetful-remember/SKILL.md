@@ -148,3 +148,10 @@ Unlink outcomes distinguish `removed` from `noop`. Reads contain neither transie
 When `DOCUMENT_WRITE_PLUGIN` is configured, `create_document` and document updates/deletes may
 return `plugin_warnings` or fail with `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` before
 persistence. After-save warnings are advisory; the mutation already succeeded.
+
+## Code Artifact Plugin (administrator)
+
+When `CODE_ARTIFACT_WRITE_PLUGIN` is configured, `create_code_artifact` and code artifact
+updates/deletes may return `plugin_warnings` or fail with `WRITE_PLUGIN_REJECTED` /
+`WRITE_PLUGIN_UNAVAILABLE` before persistence. After-save warnings are advisory; the mutation
+already succeeded.
