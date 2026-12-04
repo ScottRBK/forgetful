@@ -2004,7 +2004,11 @@ def register_task_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Task object with id, title, state, priority, and timestamps",
+            "returns": (
+                "Flat Task object after create, with plugin_warnings only when nonempty. "
+                "After-save warnings are advisory. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "(correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_task", {"title": "Add login", "plan_id": 1, "priority": "P1"})',
             ],
@@ -2076,7 +2080,10 @@ def register_task_tools_metadata(
                 {"name": "version", "type": "int", "description": "Current task version as a JSON integer only; booleans, floats, and strings are rejected", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Updated Task object with agent assignment",
+            "returns": (
+                "Flat Task object with the agent assigned and nonempty-only plugin_warnings. "
+                "A claim fires the Task Plugin as a claim carrying the new state and agent."
+            ),
             "examples": [
                 'execute_forgetful_tool("claim_task", {"task_id": 1, "agent_id": "agent-123", "version": 1})',
             ],
@@ -2107,7 +2114,10 @@ def register_task_tools_metadata(
                 {"name": "description", "type": "str", "description": "Criterion description", "required": True, "example": "Returns 200 on valid credentials"},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Created Criterion object",
+            "returns": (
+                "Flat Criterion object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("add_criterion", {"task_id": 1, "description": "Returns JWT token"})',
             ],
@@ -2122,7 +2132,10 @@ def register_task_tools_metadata(
                 {"name": "met", "type": "bool", "description": "Whether the criterion has been met", "required": True, "example": True},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Updated Criterion object",
+            "returns": (
+                "Flat Criterion object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("verify_criterion", {"criterion_id": 1, "met": true})',
             ],
@@ -2136,7 +2149,10 @@ def register_task_tools_metadata(
                 {"name": "criterion_id", "type": "int", "description": "ID of the criterion to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_criterion", {"criterion_id": 1})',
             ],
@@ -2151,7 +2167,10 @@ def register_task_tools_metadata(
                 {"name": "depends_on_task_id", "type": "int", "description": "Dependency task ID: integer, integral float, or integer string per the MCP ID rule", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dependency object",
+            "returns": (
+                "Flat dependency object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("add_dependency", {"task_id": 2, "depends_on_task_id": 1})',
             ],
@@ -2166,7 +2185,10 @@ def register_task_tools_metadata(
                 {"name": "depends_on_task_id", "type": "int", "description": "ID of the task to remove dependency on", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("remove_dependency", {"task_id": 2, "depends_on_task_id": 1})',
             ],

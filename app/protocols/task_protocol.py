@@ -83,6 +83,10 @@ class TaskRepository(Protocol):
 
     async def delete_criterion(self, user_id: UUID, criterion_id: int) -> bool: ...
 
+    async def get_criterion_by_id(
+        self, user_id: UUID, criterion_id: int,
+    ) -> Criterion | None: ...
+
     async def get_criteria_for_task(
         self, user_id: UUID, task_id: int,
     ) -> list[Criterion]: ...
@@ -95,6 +99,10 @@ class TaskRepository(Protocol):
     async def remove_dependency(
         self, user_id: UUID, task_id: int, depends_on_task_id: int,
     ) -> bool: ...
+
+    async def get_dependency(
+        self, user_id: UUID, task_id: int, depends_on_task_id: int,
+    ) -> TaskDependency | None: ...
 
     async def get_dependencies(self, user_id: UUID, task_id: int) -> list[int]: ...
 

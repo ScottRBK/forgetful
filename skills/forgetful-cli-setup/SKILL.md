@@ -93,3 +93,10 @@ plan state before deciding on another action; do not blindly retry a committed
 task. Direct administrator policy errors use `PLAN_PLUGIN_*` codes. Local and
 remote modes expose the same contract. No new plan verbs or deletion MCP tools
 exist; plan/task deletion stays REST-only. Do not send `automatic` as an argument.
+
+### Task Plugin (administrator)
+
+When `TASK_WRITE_PLUGIN` is configured, `create_task`, task updates, transitions,
+claims and criterion and dependency calls may return `plugin_warnings` or fail with `WRITE_PLUGIN_REJECTED` /
+`WRITE_PLUGIN_UNAVAILABLE` before persistence. After-save warnings are advisory; the
+mutation already succeeded.
