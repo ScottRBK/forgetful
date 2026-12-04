@@ -966,7 +966,8 @@ Create a skill for storing procedural knowledge.
 - `project_id` (optional): Link to project
 
 **Returns:**
-- Complete Skill with generated ID and timestamps
+- Flat skill object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1026,7 +1027,8 @@ Update skill (PATCH semantics).
 - `name`, `description`, `content`, `license`, `compatibility`, `allowed_tools`, `metadata`, `tags`, `importance`, `project_id` (all optional)
 
 **Returns:**
-- Updated skill object
+- Flat skill object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -1048,7 +1050,8 @@ Delete skill (cascades memory and artifact associations).
 - `skill_id` (required): Skill ID
 
 **Returns:**
-- Confirmation of deletion
+- Dict with `success` and `plugin_warnings` only when nonempty. Before-save errors:
+  `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1142,7 +1145,7 @@ Link a skill to a memory (bidirectional association).
 - `memory_id` (required): Memory ID
 
 **Returns:**
-- Confirmation dict
+- Confirmation dict. Does not invoke the Skill Plugin.
 
 **Example:**
 ```python
@@ -1161,7 +1164,7 @@ Remove association between a skill and a memory.
 - `memory_id` (required): Memory ID
 
 **Returns:**
-- Confirmation dict
+- Confirmation dict. Does not invoke the Skill Plugin.
 
 **Example:**
 ```python

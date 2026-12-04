@@ -805,6 +805,48 @@ REST relationship writes add `plugin_warnings` only when nonempty; rejections re
 unavailable before-save returns 503. MCP and local CLI use `WRITE_PLUGIN_REJECTED: <message>` or
 `WRITE_PLUGIN_UNAVAILABLE: Entity Relationship Plugin unavailable.`
 
+### Skill Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SKILL_WRITE_PLUGIN` | empty | Importable `module:object` containing a `SkillPlugin` |
+| `SKILL_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `SKILL_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to skill `create`, `update`, and `delete` through `SkillService`, and active
+only when `SKILLS_ENABLED` is set. Skill association link and unlink operations do not invoke
+the plugin. Context types are `SkillWriteRequest`,
+`SkillSavedRequest`, and `SkillDeletedRequest`. Delete before-save uses
+`SkillDeleteSubmission`; `proposed` is `None` for delete. On update, `proposed` is a complete
+`SkillCreate` merged from the stored row and the patch and validated. Missing skills on delete
+still call the repository (no plugin). No-op updates skip the plugin but still run the
+repository update. A before-save allow decision does not bypass repository ownership checks.
+`import_skill` parses markdown and delegates to `create_skill`, so the plugin fires for it.
+`import_skill_bundle` writes a skill and its resource records in one transaction through
+`SkillRepository.create_skill_bundle`, not `SkillService`, so the Skill Plugin is not invoked
+for those rows.
+
+Deleting a skill row cascades at the database:
+
+| Table | Column | On skill delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_skill_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_file_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_code_artifact_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_document_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+
+Indirect mutations of a skill row fire nothing either:
+
+| Action | Effect on skills | Hook fires |
+| --- | --- | --- |
+| Delete a project | `skills.project_id` set to `NULL` | no |
+| Delete a memory, document, file or code artifact | its `skill_*_association` rows cascade away, or a bundle resource loses its foreign key | no |
+| Delete a user | the user's `skills` rows cascade away | no |
+
+Those indirect changes do not invoke the plugin.
+
 ## Memory Configuration
 
 These settings control the atomic memory system's behavior and constraints.

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from app.models.document_models import Document
 from app.models.entity_models import Entity, EntityRelationship
 from app.models.memory_models import Memory, MemoryCreateResponse
+from app.models.skill_models import Skill
 from app.models.write_plugin_models import MemoryLinkOutcome, PluginWarning
 
 
@@ -40,5 +41,14 @@ class DocumentWriteResponse(Document):
 
 
 class DocumentDeleteResponse(BaseModel):
+    success: bool
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
+class SkillWriteResponse(Skill):
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
+class SkillDeleteResponse(BaseModel):
     success: bool
     plugin_warnings: list[PluginWarning] = Field(default_factory=list, exclude_if=lambda v: not v)

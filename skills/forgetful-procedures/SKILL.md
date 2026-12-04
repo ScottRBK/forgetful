@@ -83,3 +83,9 @@ Done when: following the procedure never requires hunting for its supporting mat
 ## Portable supporting files
 
 Use `import_skill_bundle` / `export_skill_bundle` when references, scripts or binary assets must travel with SKILL.md. Discover their schemas; provide each resource with its package-relative path and required fields. Existing Markdown-only operations remain unchanged. See `docs/skill-bundles.md` for canonical text, limits, permissions and the CLI argument-size restriction.
+
+## Skill Plugin (administrator)
+
+When `SKILL_WRITE_PLUGIN` is configured, `create_skill` and skill updates/deletes may return
+`plugin_warnings` or fail with `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` before
+persistence. After-save warnings are advisory; the mutation already succeeded.

@@ -234,6 +234,7 @@ async def build_runtime() -> Runtime:
         load_entity_plugin,
         load_entity_relationship_plugin,
         load_memory_link_plugin,
+        load_skill_plugin,
         load_write_plugin,
     )
     from app.services.document_write_plugin_service import DocumentWritePluginService
@@ -243,6 +244,7 @@ async def build_runtime() -> Runtime:
     from app.services.entity_write_plugin_service import EntityWritePluginService
     from app.services.memory_link_service import MemoryLinkService
     from app.services.plan_write_plugin_service import PlanWritePluginService
+    from app.services.skill_write_plugin_service import SkillWritePluginService
     from app.services.write_plugin_service import WritePluginService
 
     link_registration = load_memory_link_plugin(settings)
@@ -250,6 +252,7 @@ async def build_runtime() -> Runtime:
     entity_plugin = load_entity_plugin(settings)
     document_plugin = load_document_plugin(settings)
     relationship_registration = load_entity_relationship_plugin(settings)
+    skill_registration = load_skill_plugin(settings)
     plan_registration = load_plan_plugin(settings)
     plugin_logger_states = {}
     for registration, reference in (
@@ -258,6 +261,7 @@ async def build_runtime() -> Runtime:
         (entity_plugin, settings.ENTITY_WRITE_PLUGIN),
         (document_plugin, settings.DOCUMENT_WRITE_PLUGIN),
         (relationship_registration, settings.ENTITY_RELATIONSHIP_PLUGIN),
+        (skill_registration, settings.SKILL_WRITE_PLUGIN),
         (plan_registration, settings.PLAN_WRITE_PLUGIN),
     ):
         if registration is None:
@@ -292,6 +296,11 @@ async def build_runtime() -> Runtime:
         timeout_seconds=settings.ENTITY_RELATIONSHIP_PLUGIN_TIMEOUT_SECONDS,
     ) if relationship_registration is not None else None)
 
+    skill_write_plugin = (SkillWritePluginService(
+        skill_registration, mode=settings.SKILL_WRITE_PLUGIN_MODE,
+        timeout_seconds=settings.SKILL_WRITE_PLUGIN_TIMEOUT_SECONDS,
+    ) if skill_registration is not None else None)
+
     plan_plugin = (PlanWritePluginService(
         plan_registration, mode=settings.PLAN_WRITE_PLUGIN_MODE,
         timeout_seconds=settings.PLAN_WRITE_PLUGIN_TIMEOUT_SECONDS,
@@ -318,6 +327,7 @@ async def build_runtime() -> Runtime:
         logging.getLogger("app.services.document_write_plugin_service").disabled = False
         logging.getLogger("app.services.entity_relationship_plugin_service").disabled = False
         logging.getLogger("app.services.plan_write_plugin_service").disabled = False
+        logging.getLogger("app.services.skill_write_plugin_service").disabled = False
         logging.getLogger("app.services.memory_link_service").disabled = False
         for plugin_logger, was_disabled in plugin_logger_states.items():
             plugin_logger.disabled = was_disabled
@@ -385,7 +395,9 @@ async def build_runtime() -> Runtime:
 
         if settings.SKILLS_ENABLED:
             from app.services.skill_service import SkillService
-            skill_service = SkillService(repos["skill"], event_bus=event_bus)
+            skill_service = SkillService(
+                repos["skill"], event_bus=event_bus, write_plugin=skill_write_plugin,
+            )
             logger.info("Skills feature enabled")
         else:
             logger.info("Skills feature disabled (SKILLS_ENABLED=false)")
