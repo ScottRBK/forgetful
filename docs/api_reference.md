@@ -1944,6 +1944,9 @@ Create a new task with optional inline criteria and dependencies.
 | 404 | Plan or dependency task not found |
 | 422 | Invalid state transition |
 
+Successful responses (201) stay flat task objects and add `plugin_warnings` only when nonempty when
+a Task Plugin is registered. Before-save rejections return 400; unavailable before-save returns 503.
+
 ### PUT /api/v1/tasks/{task_id}
 
 Update task metadata. State changes must go through the transition endpoint.
@@ -1963,11 +1966,14 @@ Update task metadata. State changes must go through the transition endpoint.
 | `description` | string | Updated description |
 | `priority` | string | Updated priority: `P0`, `P1`, `P2`, `P3` |
 
-**Response:** Updated task object
+**Response:** Updated task object, with `plugin_warnings` only when nonempty. An update that
+changes nothing skips the plugin entirely.
 
 ### DELETE /api/v1/tasks/{task_id}
 
 Delete a task.
+
+Deletion is REST-only: there is no MCP tool for it, so it has no CLI path either.
 
 **Response:**
 ```json
@@ -1975,6 +1981,10 @@ Delete a task.
   "success": true
 }
 ```
+
+Successful responses add `plugin_warnings` only when nonempty. That list can contain warnings from
+two sources: this task's plugin, and plan policy when the deletion auto-completes the parent plan.
+Before-save rejections return 400; unavailable before-save returns 503.
 
 ### POST /api/v1/tasks/{task_id}/transition
 
@@ -2037,7 +2047,9 @@ Other values are rejected rather than converted to an identifier or version.
 | `agent_id` | string | yes | Identifier of the claiming agent |
 | `version` | int | yes | Current version for optimistic concurrency |
 
-**Response:** Updated task object (state set to `doing`, `assigned_agent` set, version incremented)
+**Response:** Updated task object (state set to `doing`, `assigned_agent` set, version incremented),
+with `plugin_warnings` only when nonempty. A claim fires the Task Plugin as an update whose
+`proposed` carries both the new state and the agent.
 
 **Error Responses:**
 
@@ -2084,8 +2096,13 @@ Add an acceptance criterion to a task.
 
 | Code | Condition |
 |------|-----------|
+| 400 | Task Plugin rejected the criterion |
 | 404 | Task not found |
 | 422 | Task is in a state that does not allow adding criteria |
+| 503 | Task Plugin before-save handler unavailable |
+
+With a Task Plugin registered, the 201 body also carries `plugin_warnings`, and only when it has
+content. The same applies to the criterion and dependency responses below.
 
 ### PUT /api/v1/criteria/{criterion_id}
 
@@ -2104,7 +2121,13 @@ Update a criterion (e.g., mark it as met).
 | `description` | string | Updated description |
 | `met` | bool | Whether the criterion has been met |
 
-**Response:** Updated criterion object
+**Response:** Updated criterion object, with `plugin_warnings` when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the update |
+| 404 | Criterion not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ### DELETE /api/v1/criteria/{criterion_id}
 
@@ -2116,6 +2139,14 @@ Delete an acceptance criterion.
   "success": true
 }
 ```
+
+`plugin_warnings` appears only when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the deletion |
+| 404 | Criterion not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ---
 
@@ -2149,12 +2180,15 @@ and numeric strings are rejected rather than converted to a different task ID.
 }
 ```
 
+`plugin_warnings` appears only when a Task Plugin returned any.
+
 **Error Responses:**
 
 | Code | Condition |
 |------|-----------|
-| 400 | Malformed JSON, non-object body, missing/invalid fields, cyclic dependency, or task depends on itself |
+| 400 | Malformed JSON, non-object body, missing/invalid fields, cyclic dependency, task depends on itself, or Task Plugin rejection |
 | 404 | Task not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ### DELETE /api/v1/tasks/{task_id}/dependencies/{depends_on_task_id}
 
@@ -2166,6 +2200,14 @@ Remove a dependency between two tasks.
   "success": true
 }
 ```
+
+`plugin_warnings` appears only when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the removal |
+| 404 | Dependency not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ---
 

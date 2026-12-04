@@ -13,6 +13,8 @@ from app.exceptions import (
     DependencyNotMetError,
     InvalidStateTransitionError,
     NotFoundError,
+    WritePluginRejectedError,
+    WritePluginUnavailableError,
 )
 from app.middleware.auth import get_user_from_request
 from app.models.plan_models import (
@@ -29,8 +31,11 @@ from app.models.plan_models import (
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
 from app.routes.plan_plugin_responses import (
+    CriterionWriteResponse,
     PlanningDeleteResponse,
+    TaskDependencyWriteResponse,
     TaskTransitionResponse,
+    TaskWriteResponse,
 )
 from app.utils.validation_errors import validation_errors
 
@@ -115,7 +120,13 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
-            task = await mcp.task_service.create_task(user_id=user.id, task_data=task_data)
+            write_result = await mcp.task_service.create_task(
+                user_id=user.id, task_data=task_data,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except InvalidStateTransitionError as e:
@@ -123,7 +134,10 @@ def register(mcp: FastMCP):
         except CyclicDependencyError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
-        return JSONResponse(task.model_dump(mode="json"), status_code=201)
+        response = TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
+        return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/tasks/{task_id}", methods=["PUT"])
     async def update_task(request: Request) -> JSONResponse:
@@ -144,12 +158,20 @@ def register(mcp: FastMCP):
         except ValidationError as e:
             return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
-        task = await mcp.task_service.update_task(
-            user_id=user.id, task_id=task_id, task_data=update_data,
-        )
-        if not task:
+        try:
+            write_result = await mcp.task_service.update_task(
+                user_id=user.id, task_id=task_id, task_data=update_data,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        if not write_result:
             return JSONResponse({"error": "Task not found"}, status_code=404)
-        return JSONResponse(task.model_dump(mode="json"))
+        response = TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
+        return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/tasks/{task_id}", methods=["DELETE"])
     async def delete_task(request: Request) -> JSONResponse:
@@ -163,7 +185,12 @@ def register(mcp: FastMCP):
             task_id = parse_path_int(request, "task_id")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-        result = await mcp.task_service.delete_task(user_id=user.id, task_id=task_id)
+        try:
+            result = await mcp.task_service.delete_task(user_id=user.id, task_id=task_id)
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         if not result.success:
             return JSONResponse({"error": "Task not found"}, status_code=404)
         payload = PlanningDeleteResponse(success=True, plugin_warnings=result.plugin_warnings)
@@ -203,6 +230,10 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(e)}, status_code=422)
         except DependencyNotMetError as e:
             return JSONResponse({"error": str(e)}, status_code=422)
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
 
         payload = TaskTransitionResponse(**result.task.model_dump(), plugin_warnings=result.plugin_warnings)
         return JSONResponse(payload.model_dump(mode="json"))
@@ -229,10 +260,14 @@ def register(mcp: FastMCP):
             )
 
         try:
-            task = await mcp.task_service.claim_task(
+            claim_result = await mcp.task_service.claim_task(
                 user_id=user.id, task_id=task_id,
                 agent_id=claim.agent_id, expected_version=claim.version,
             )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except ConflictError as e:
@@ -242,7 +277,10 @@ def register(mcp: FastMCP):
         except DependencyNotMetError as e:
             return JSONResponse({"error": str(e)}, status_code=422)
 
-        return JSONResponse(task.model_dump(mode="json"))
+        payload = TaskTransitionResponse(
+            **claim_result.task.model_dump(), plugin_warnings=claim_result.plugin_warnings,
+        )
+        return JSONResponse(payload.model_dump(mode="json"))
 
     # ---- Criteria endpoints ----
 
@@ -266,15 +304,23 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
-            criterion = await mcp.task_service.add_criterion(
+            write_result = await mcp.task_service.add_criterion(
                 user_id=user.id, task_id=task_id, criterion_data=criterion_data,
             )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except InvalidStateTransitionError as e:
             return JSONResponse({"error": str(e)}, status_code=422)
 
-        return JSONResponse(criterion.model_dump(mode="json"), status_code=201)
+        payload = CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
+        )
+        return JSONResponse(payload.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/criteria/{criterion_id}", methods=["PUT"])
     async def update_criterion(request: Request) -> JSONResponse:
@@ -296,13 +342,21 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
-            criterion = await mcp.task_service.update_criterion(
+            write_result = await mcp.task_service.update_criterion(
                 user_id=user.id, criterion_id=criterion_id, criterion_data=criterion_data,
             )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
 
-        return JSONResponse(criterion.model_dump(mode="json"))
+        payload = CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
+        )
+        return JSONResponse(payload.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/criteria/{criterion_id}", methods=["DELETE"])
     async def delete_criterion(request: Request) -> JSONResponse:
@@ -316,12 +370,18 @@ def register(mcp: FastMCP):
             criterion_id = parse_path_int(request, "criterion_id")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
-        success = await mcp.task_service.delete_criterion(
-            user_id=user.id, criterion_id=criterion_id,
-        )
-        if not success:
+        try:
+            result = await mcp.task_service.delete_criterion(
+                user_id=user.id, criterion_id=criterion_id,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        if not result.success:
             return JSONResponse({"error": "Criterion not found"}, status_code=404)
-        return JSONResponse({"success": True})
+        payload = PlanningDeleteResponse(success=True, plugin_warnings=result.plugin_warnings)
+        return JSONResponse(payload.model_dump(mode="json"))
 
     # ---- Dependency endpoints ----
 
@@ -347,9 +407,13 @@ def register(mcp: FastMCP):
             )
 
         try:
-            dep = await mcp.task_service.add_dependency(
+            write_result = await mcp.task_service.add_dependency(
                 user_id=user.id, task_id=task_id, depends_on_task_id=dependency.depends_on_task_id,
             )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
         except NotFoundError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except CyclicDependencyError as e:
@@ -357,7 +421,11 @@ def register(mcp: FastMCP):
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
-        return JSONResponse(dep.model_dump(mode="json"), status_code=201)
+        payload = TaskDependencyWriteResponse(
+            **write_result.dependency.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
+        )
+        return JSONResponse(payload.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/tasks/{task_id}/dependencies/{depends_on_task_id}", methods=["DELETE"])
     async def remove_dependency(request: Request) -> JSONResponse:
@@ -373,9 +441,15 @@ def register(mcp: FastMCP):
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
-        success = await mcp.task_service.remove_dependency(
-            user_id=user.id, task_id=task_id, depends_on_task_id=depends_on_task_id,
-        )
-        if not success:
+        try:
+            result = await mcp.task_service.remove_dependency(
+                user_id=user.id, task_id=task_id, depends_on_task_id=depends_on_task_id,
+            )
+        except WritePluginRejectedError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except WritePluginUnavailableError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=503)
+        if not result.success:
             return JSONResponse({"error": "Dependency not found"}, status_code=404)
-        return JSONResponse({"success": True})
+        payload = PlanningDeleteResponse(success=True, plugin_warnings=result.plugin_warnings)
+        return JSONResponse(payload.model_dump(mode="json"))

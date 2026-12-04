@@ -418,6 +418,19 @@ class SqliteTaskRepository:
             result = await session.execute(stmt)
             return result.rowcount > 0
 
+    async def get_criterion_by_id(
+        self, user_id: UUID, criterion_id: int,
+    ) -> Criterion | None:
+        """Read one criterion, for the pre-write snapshot a plugin phase receives."""
+        async with self.db_adapter.session(user_id) as session:
+            stmt = select(CriteriaTable).where(
+                CriteriaTable.user_id == str(user_id),
+                CriteriaTable.id == criterion_id,
+            )
+            result = await session.execute(stmt)
+            criterion = result.scalar_one_or_none()
+            return None if criterion is None else Criterion.model_validate(criterion)
+
     async def get_criteria_for_task(
         self, user_id: UUID, task_id: int,
     ) -> list[Criterion]:
@@ -459,6 +472,20 @@ class SqliteTaskRepository:
             )
             result = await session.execute(stmt)
             return result.rowcount > 0
+
+    async def get_dependency(
+        self, user_id: UUID, task_id: int, depends_on_task_id: int,
+    ) -> TaskDependency | None:
+        """Read one edge, for the pre-write snapshot a plugin phase receives."""
+        async with self.db_adapter.session(user_id) as session:
+            stmt = select(TaskDependenciesTable).where(
+                TaskDependenciesTable.user_id == str(user_id),
+                TaskDependenciesTable.task_id == task_id,
+                TaskDependenciesTable.depends_on_task_id == depends_on_task_id,
+            )
+            result = await session.execute(stmt)
+            dependency = result.scalar_one_or_none()
+            return None if dependency is None else TaskDependency.model_validate(dependency)
 
     async def get_dependencies(self, user_id: UUID, task_id: int) -> list[int]:
         async with self.db_adapter.session(user_id) as session:
