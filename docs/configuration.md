@@ -746,6 +746,45 @@ delete sets `documents.project_id` to NULL. Those indirect changes do not invoke
 Documents created during skill bundle import are written through `SkillRepository.create_skill_bundle`,
 not `DocumentService`, so the Document Plugin is not invoked for those rows.
 
+### File Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `FILE_WRITE_PLUGIN` | empty | Importable `module:object` containing a `FilePlugin` |
+| `FILE_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `FILE_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to file `create`, `update`, and `delete` through `FileService`. Context types
+are `FileWriteRequest`, `FileSavedRequest`, and `FileDeletedRequest`. Delete before-save uses
+`FileDeleteSubmission`; `proposed` is `None` for delete. Missing files on delete skip both phases.
+
+No-op updates skip the plugin but still run the repository update. An explicit `null` in a PATCH
+body is a submitted value, as it is without a plugin: it clears a nullable column and fails a
+`NOT NULL` one. `File` snapshots include the base64 `data` payload, bounded by
+`FILE_MAX_SIZE_BYTES` (10 MB decoded) so a handler that hashes or inspects content can read it.
+Keep handler logging free of `data`; the service never logs plugin payloads.
+
+Deleting a file row cascades at the database:
+
+| Table | Column | On file delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `entity_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `file_id` | set to `NULL` (`ON DELETE SET NULL`) | no |
+
+Indirect mutations of a file row fire nothing either:
+
+| Action | Effect on files | Hook fires |
+| --- | --- | --- |
+| Delete a project | `files.project_id` set to `NULL` | no |
+| Delete a memory, entity or skill | its `*_file_association` rows cascade away | no |
+| Link or unlink a file on a memory, entity or skill | association row added or removed | no |
+
+A rule that must run when a file gains or loses an association belongs on the object being
+written (the Memory, Entity or Skill plugin), not on the File Plugin.
+
 ### Entity Relationship Plugin
 
 | Setting | Default | Meaning |
