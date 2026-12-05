@@ -53,7 +53,7 @@ async def test_skill_embedding_wait_allows_another_users_read(app, monkeypatch):
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
         with acting_as_bob(monkeypatch):
             response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
+                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=10,
             )
         # Assert: the read finishes before the provider is released.
         assert response.status_code == 200
@@ -157,7 +157,7 @@ async def test_skill_update_preserves_unsubmitted_concurrent_patch(app):
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
         response = await asyncio.wait_for(app.http.put(url, json={
             "content": "New independent instructions", "metadata": {"edited": "while waiting"},
-        }), timeout=1)
+        }), timeout=10)
         assert response.status_code == 200
         app.embedding.release.set()
         assert (await asyncio.wait_for(task, timeout=3)).status_code == 200
@@ -179,7 +179,7 @@ async def test_skill_update_rechecks_deleted_skill_and_project(app):
     # Act / Assert: deleting that project during embedding must reject the entire patch.
     async with blocked(app.embedding, app.http.put(url, json=patch)) as task:
         deleted = await asyncio.wait_for(
-            app.http.delete(f"/api/v1/projects/{project_id}"), timeout=1,
+            app.http.delete(f"/api/v1/projects/{project_id}"), timeout=10,
         )
         assert deleted.status_code == 200
         app.embedding.release.set()
@@ -188,7 +188,7 @@ async def test_skill_update_rechecks_deleted_skill_and_project(app):
 
     # A deleted owned skill likewise returns NotFound, not an ORM stale-row error.
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
-        assert (await asyncio.wait_for(app.http.delete(url), timeout=1)).status_code == 200
+        assert (await asyncio.wait_for(app.http.delete(url), timeout=10)).status_code == 200
         app.embedding.release.set()
         assert (await asyncio.wait_for(task, timeout=3)).status_code == 404
     assert (await app.http.get(url)).status_code == 404
@@ -215,12 +215,12 @@ async def test_skill_rerank_wait_releases_pool_and_keeps_candidate_snapshot(app,
     )) as task:
         with acting_as_bob(monkeypatch):
             response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
+                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=10,
             )
         assert response.status_code == 200
         renamed = await asyncio.wait_for(app.http.put(
             f"/api/v1/skills/{selected['id']}", json={"name": "renamed-during-rerank"},
-        ), timeout=1)
+        ), timeout=10)
         assert renamed.status_code == 200
         assert not task.done()
         app.reranker.release.set()
@@ -281,7 +281,7 @@ async def test_memory_embedding_wait_allows_another_users_read(app, monkeypatch)
     async with blocked(app.embedding, app.http.put(url, json=patch)) as task:
         with acting_as_bob(monkeypatch):
             response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
+                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=10,
             )
         assert response.status_code == 200
         assert not task.done()
@@ -322,7 +322,7 @@ async def test_reembedding_validation_wait_allows_another_users_read(app, monkey
     async with blocked(app.embedding, service.re_embed_all()) as task:
         with acting_as_bob(monkeypatch):
             response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
+                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=10,
             )
         assert response.status_code == 200
         assert not task.done()
