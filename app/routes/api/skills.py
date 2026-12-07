@@ -15,6 +15,7 @@ from app.middleware.auth import get_user_from_request
 from app.models.skill_models import SkillCreate, SkillUpdate
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.utils.bundle_validation import bundle_validation_message
 from app.utils.validation_errors import validation_message
 
@@ -25,6 +26,7 @@ def register(mcp: FastMCP):
     """Register skill REST routes with FastMCP"""
 
     @mcp.custom_route("/api/v1/skills", methods=["POST"])
+    @writes_enabled_only
     async def create_skill(request: Request) -> JSONResponse:
         """Create a new skill."""
         try:
@@ -199,6 +201,7 @@ def register(mcp: FastMCP):
         return JSONResponse(skill.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/skills/{skill_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_skill(request: Request) -> JSONResponse:
         """Update an existing skill."""
         try:
@@ -231,6 +234,7 @@ def register(mcp: FastMCP):
         return JSONResponse(skill.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/skills/{skill_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_skill(request: Request) -> JSONResponse:
         """Delete a skill."""
         try:
@@ -257,6 +261,7 @@ def register(mcp: FastMCP):
         return JSONResponse({"success": True})
 
     @mcp.custom_route("/api/v1/skills/import", methods=["POST"])
+    @writes_enabled_only
     async def import_skill(request: Request) -> JSONResponse:
         """Import a skill from Agent Skills markdown format.
 
@@ -327,6 +332,7 @@ def register(mcp: FastMCP):
         return JSONResponse({"skill_md": skill_md})
 
     @mcp.custom_route("/api/v1/skills/bundle/import", methods=["POST"])
+    @writes_enabled_only
     async def import_skill_bundle(request: Request) -> JSONResponse:
         """Import a versioned bundle; REST retains identity/ownership authorization."""
         from app.models.skill_bundle_models import SkillBundle
@@ -380,6 +386,7 @@ def register(mcp: FastMCP):
     # ---- Resource linking endpoints ----
 
     @mcp.custom_route("/api/v1/skills/{skill_id}/files", methods=["POST"])
+    @writes_enabled_only
     async def link_skill_to_file(request: Request) -> JSONResponse:
         """Link a file to a skill."""
         try:
@@ -410,6 +417,7 @@ def register(mcp: FastMCP):
         return JSONResponse(result)
 
     @mcp.custom_route("/api/v1/skills/{skill_id}/files/{file_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def unlink_skill_from_file(request: Request) -> JSONResponse:
         """Unlink a file from a skill."""
         try:
@@ -435,6 +443,7 @@ def register(mcp: FastMCP):
         return JSONResponse(result)
 
     @mcp.custom_route("/api/v1/skills/{skill_id}/code-artifacts", methods=["POST"])
+    @writes_enabled_only
     async def link_skill_to_code_artifact(request: Request) -> JSONResponse:
         """Link a code artifact to a skill."""
         try:
@@ -468,6 +477,7 @@ def register(mcp: FastMCP):
         "/api/v1/skills/{skill_id}/code-artifacts/{code_artifact_id}",
         methods=["DELETE"],
     )
+    @writes_enabled_only
     async def unlink_skill_from_code_artifact(request: Request) -> JSONResponse:
         """Unlink a code artifact from a skill."""
         try:
@@ -493,6 +503,7 @@ def register(mcp: FastMCP):
         return JSONResponse(result)
 
     @mcp.custom_route("/api/v1/skills/{skill_id}/documents", methods=["POST"])
+    @writes_enabled_only
     async def link_skill_to_document(request: Request) -> JSONResponse:
         """Link a document to a skill."""
         try:
@@ -526,6 +537,7 @@ def register(mcp: FastMCP):
         "/api/v1/skills/{skill_id}/documents/{document_id}",
         methods=["DELETE"],
     )
+    @writes_enabled_only
     async def unlink_skill_from_document(request: Request) -> JSONResponse:
         """Unlink a document from a skill."""
         try:

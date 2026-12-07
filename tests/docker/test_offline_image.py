@@ -41,6 +41,8 @@ def offline_image():
     data = f"{container}-data"
     environment = [
         "-e", "DATABASE=SQLite",
+        # REST writes are gated on REST_WRITES_ENABLED, which ships true.
+        "-e", "REST_WRITES_ENABLED=true",
         "-e", "SKILLS_ENABLED=true",
         "-e", "FILES_ENABLED=true",
         "-e", "SQLITE_PATH=/data/forgetful.db",

@@ -13,11 +13,13 @@ from httpx import ASGITransport, AsyncClient
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
-from app.config.settings import settings
+from app.config.settings import Settings, settings
 from app.routes.api import capabilities
 
 ROOT = Path(__file__).resolve().parents[2]
-FLAGS = ("PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "ACTIVITY_ENABLED")
+FLAGS = (
+    "PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "ACTIVITY_ENABLED", "REST_WRITES_ENABLED",
+)
 CORE_LIMITS = {"memory", "entity", "entity_relationship", "document", "code_artifact", "project"}
 BOUND_KEYS = {"max_length", "max_items", "max_decoded_bytes"}
 
@@ -25,7 +27,7 @@ BOUND_KEYS = {"max_length", "max_items", "max_decoded_bytes"}
 @pytest.fixture
 def capability_server(monkeypatch):
     """No domain services are attached: discovery must not need or create them."""
-    for flag in ("PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "ACTIVITY_ENABLED"):
+    for flag in FLAGS:
         monkeypatch.setattr(settings, flag, False)
     server = FastMCP("Capability test")
     capabilities.register(server)
@@ -35,7 +37,7 @@ def capability_server(monkeypatch):
 @pytest.mark.parametrize("prefix", ["", "/forgetful"])
 async def test_capabilities_available_with_all_features_disabled(monkeypatch, prefix):
     # Arrange: use the production routes, without starting the domain runtime.
-    for flag in ("PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "ACTIVITY_ENABLED"):
+    for flag in FLAGS:
         monkeypatch.setattr(settings, flag, False)
     import main
 
@@ -60,6 +62,7 @@ async def test_capabilities_available_with_all_features_disabled(monkeypatch, pr
         "skills": False,
         "files": False,
         "activity_stream": False,
+        "rest_writes": False,
     }
     assert set(body["limits"]) == CORE_LIMITS
 
@@ -69,15 +72,23 @@ async def test_capabilities_available_with_all_features_disabled(monkeypatch, pr
     [
         ("PLANNING_ENABLED", {
             "planning": True, "skills": False, "files": False, "activity_stream": False,
+            "rest_writes": False,
         }, {"plan", "task", "criterion"}),
         ("SKILLS_ENABLED", {
             "planning": False, "skills": True, "files": False, "activity_stream": False,
+            "rest_writes": False,
         }, {"skill", "skill_bundle"}),
         ("FILES_ENABLED", {
             "planning": False, "skills": False, "files": True, "activity_stream": False,
+            "rest_writes": False,
         }, {"file"}),
         ("ACTIVITY_ENABLED", {
             "planning": False, "skills": False, "files": False, "activity_stream": True,
+            "rest_writes": False,
+        }, set()),
+        ("REST_WRITES_ENABLED", {
+            "planning": False, "skills": False, "files": False, "activity_stream": False,
+            "rest_writes": True,
         }, set()),
     ],
 )
@@ -96,6 +107,20 @@ async def test_capabilities_map_settings_directly(
     assert response.status_code == 200
     assert response.json()["capabilities"] == expected
     assert set(response.json()["limits"]) == CORE_LIMITS | feature_limits
+
+
+def test_only_rest_writes_is_on_by_default():
+    # Arrange: the declared defaults, not whatever the running environment sets.
+    declared = {flag: Settings.model_fields[flag].default for flag in FLAGS}
+
+    # Assert: REST writes stay on for existing clients; every other capability opts in.
+    assert declared == {
+        "PLANNING_ENABLED": False,
+        "SKILLS_ENABLED": False,
+        "FILES_ENABLED": False,
+        "ACTIVITY_ENABLED": False,
+        "REST_WRITES_ENABLED": True,
+    }
 
 
 async def test_capabilities_read_settings_on_each_request(capability_server, monkeypatch):
@@ -191,3 +216,35 @@ asyncio.run(run())
     memory = json.loads(result.stdout.strip().splitlines()[-1])
     assert memory["content"] == {"max_length": 1000}
     assert memory["keywords"] == {"max_items": 4}
+
+
+@pytest.mark.parametrize("configured, advertised", [(None, True), ("false", False)])
+def test_rest_writes_capability_follows_the_environment(configured, advertised):
+    # Arrange: a separate process, so the value comes from the environment a server starts with.
+    script = """
+import asyncio, json
+from httpx import ASGITransport, AsyncClient
+import main
+
+main.mcp.auth = None
+
+async def run():
+    app = main.mcp.http_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        print(json.dumps((await client.get("/.well-known")).json()["capabilities"]["rest_writes"]))
+
+asyncio.run(run())
+"""
+    env = {key: value for key, value in os.environ.items() if key != "REST_WRITES_ENABLED"}
+    if configured is not None:
+        env["REST_WRITES_ENABLED"] = configured
+
+    # Act
+    result = subprocess.run(  # noqa: S603 - test-controlled arguments, no shell
+        [sys.executable, "-c", script], cwd=ROOT, env=env,
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+
+    # Assert: unset means on, and an instance that opts out publishes false.
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert json.loads(result.stdout.strip().splitlines()[-1]) is advertised

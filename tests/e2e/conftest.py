@@ -45,6 +45,7 @@ from app.repositories.postgres.skill_repository import PostgresSkillRepository
 from app.routes.api import (
     activity,
     auth,
+    capabilities,
     code_artifacts,
     documents,
     entities,
@@ -490,6 +491,7 @@ async def postgres_app(
     mcp = FastMCP("Forgetful-Postgres-E2E", lifespan=lifespan)
 
     # Register routes
+    capabilities.register(mcp)
     health.register(mcp)
     auth.register(mcp)
     memories.register(mcp)
@@ -541,3 +543,9 @@ async def http_client(postgres_app):
         transport = StreamingASGITransport(app=asgi_app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             yield client
+
+
+@pytest.fixture
+def registered_routes(postgres_app):
+    """Every HTTP route the app serves, so tests can assert coverage over all of them."""
+    return postgres_app.http_app().routes
