@@ -320,6 +320,14 @@ Provider availability, model cache contents, and live database policy configurat
 
 ## Other domain and operational components
 
+Session contracts in [session_models.py](app/models/session_models.py) are model-only:
+ACP v1 metadata, prompts, updates, results and errors, plus source identity, capture
+record keys, ordering and timestamps. The pinned ACP SDK checks known payload structure;
+the original JSON is retained because parsing/reserializing SDK models can drop fields.
+Optional-field tolerance follows the SDK. There are no session routes, services,
+repositories or collectors yet. Hook capture and file import remain future adapters;
+retry keys do not provide deduplication until persistence enforces them.
+
 These are explanatory groupings; they do not imply separate subsystems in the source tree.
 
 | Group | Responsibilities and source anchors |
