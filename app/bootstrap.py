@@ -125,6 +125,11 @@ def create_repositories(db_adapter, embeddings_adapter, reranker_adapter):
             "activity": PostgresActivityRepository(db_adapter=db_adapter),
         }
 
+        if settings.SESSIONS_ENABLED:
+            from app.repositories.postgres import postgres_tables
+            from app.repositories.session_repository import SqlSessionRepository
+            repos["session"] = SqlSessionRepository(db_adapter, postgres_tables, sqlite=False)
+
         if settings.FILES_ENABLED:
             from app.repositories.postgres.file_repository import PostgresFileRepository
             repos["file"] = PostgresFileRepository(db_adapter=db_adapter)
@@ -171,6 +176,11 @@ def create_repositories(db_adapter, embeddings_adapter, reranker_adapter):
             "activity": SqliteActivityRepository(db_adapter=db_adapter),
         }
 
+        if settings.SESSIONS_ENABLED:
+            from app.repositories.session_repository import SqlSessionRepository
+            from app.repositories.sqlite import sqlite_tables
+            repos["session"] = SqlSessionRepository(db_adapter, sqlite_tables, sqlite=True)
+
         if settings.FILES_ENABLED:
             from app.repositories.sqlite.file_repository import SqliteFileRepository
             repos["file"] = SqliteFileRepository(db_adapter=db_adapter)
@@ -206,6 +216,7 @@ class Services:
     graph: Any
     activity: Any
     re_embedding: Any
+    session: Any | None = None
     file: Any | None = None
     skill: Any | None = None
     plan: Any | None = None
@@ -420,9 +431,15 @@ async def build_runtime() -> Runtime:
             task_service=task_service,
         )
 
+        session_service = None
+        if settings.SESSIONS_ENABLED:
+            from app.services.session_service import SessionService
+            session_service = SessionService(repos["session"])
+
         registry = ToolRegistry()
         register_all_tools_metadata(
             registry=registry,
+            session_service=session_service,
             user_service=user_service,
             memory_service=memory_service,
             re_embedding_service=re_embedding_service,
@@ -457,6 +474,7 @@ async def build_runtime() -> Runtime:
             graph=graph_service,
             activity=activity_service,
             re_embedding=re_embedding_service,
+            session=session_service,
             file=file_service,
             skill=skill_service,
             plan=plan_service,

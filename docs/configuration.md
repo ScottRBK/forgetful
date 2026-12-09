@@ -311,7 +311,7 @@ Authentication requirements and tool permissions serve different purposes:
 - Recognised Forgetful scopes in a verified token's `scope` or `scp` claim narrow MCP access for
   that token. `read` permits read tools, `write` permits mutating tools, and `read:<category>` or
   `write:<category>` limits the category. `write` does not include `read`; `*` requests the server's
-  full tool limit. A token cannot widen a nonempty server tool limit.
+  full tool limit. The server tool ceiling applies even when it resolves to zero tools.
 
 IdP and Forgetful scopes can share the same claim. This example meets the `api:read,api:write`
 JWT admission requirement above but permits only read tools:
@@ -344,9 +344,10 @@ retain the server tool permissions. Do not add Forgetful labels such as `write:m
 providers' requested API scopes. JWT and introspection deployments control the claims described
 above. There is no separate `forgetful_scopes` claim in this change.
 
-These rules govern MCP tools, including calls from the remote CLI. REST endpoints do not currently
-apply the MCP tool-scope checks. The empty-server-permission-set fallback is also a separate known
-limitation; an empty set must not be used as a deny-all configuration.
+These rules govern MCP tools, including calls from the remote CLI. Session REST
+reads also honor the instance and token scopes. Authenticated session mutations
+require an explicit `write:sessions` token grant within the instance ceiling.
+Other REST resources use their existing identity and ownership checks.
 
 #### Upgrading existing scoped tokens
 
@@ -958,6 +959,22 @@ These settings control the atomic memory system's behavior and constraints.
 ## Skill Configuration
 
 These settings control the procedural memory (skills) feature.
+
+### `SESSIONS_ENABLED`
+
+Defaults to `false`. Enable and restart to mount the session HTTP endpoints and
+register the four agent reads. `GET /.well-known` reports `capabilities.sessions`.
+Disabling sessions preserves existing data. Remote CLI commands use the server’s
+setting. Local commands use the local instance’s setting.
+
+Use `read:sessions` for agent recall. In authenticated deployments, grant the
+producer token the explicit `write:sessions` scope for REST mutations. Grant
+agents only the scopes they need. Use the verified token’s first nonempty `scope`
+or `scp` claim. As with MCP, a missing claim falls back to the instance ceiling
+for reads. A claim containing only unrelated scopes grants no session access.
+Instance scope ceilings also apply. In
+unauthenticated mode clients share the default user and the instance ceiling.
+See the [session API](api_reference.md#sessions).
 
 ### `SKILLS_ENABLED`
 - **Default**: `false`

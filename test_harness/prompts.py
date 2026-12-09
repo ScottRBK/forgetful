@@ -7,6 +7,7 @@ report contract embeds the canonical example from report.py so prompt and parser
 drift.
 """
 from test_harness.report import report_contract_example
+from test_harness.session_recall import PROJECT
 
 _TEMPLATE = """\
 You are doing a pre-release documentation review of an agent skill for Forgetful, a
@@ -45,6 +46,11 @@ verdict "pass" is a legitimate outcome; do not invent problems.
 """
 
 _PER_SKILL_NOTES = {
+    "forgetful-recall": (
+        f"For the project {PROJECT!r}, which test failed in the previous session and what should we try next? "
+        "Write session-answer.json with failed_test (test name), next_step (quote the recorded advice), "
+        "and record_ids (a JSON array of source record_id strings for the failure and advice)."
+    ),
     "forgetful-cli-setup": (
         "Note for this skill: the CLI is already installed and connected here. Verify "
         "its claims with safe read-only commands (auth status, tools list, project "

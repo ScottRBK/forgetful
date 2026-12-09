@@ -1,4 +1,4 @@
-"""Session capture contracts preserve ACP history before storage is implemented."""
+"""Session capture contracts preserve original ACP payloads and source identity."""
 
 import copy
 import json

@@ -2499,6 +2499,7 @@ _SQLITE_RUNTIME_FIELDS = [
     "RERANKING_ENABLED",
     "FORGETFUL_SCOPES",
     "SKILLS_ENABLED",
+    "SESSIONS_ENABLED",
     "FILES_ENABLED",
     "PLANNING_ENABLED",
     "ACTIVITY_ENABLED",
@@ -2521,6 +2522,7 @@ def sqlite_runtime_settings():
     settings.RERANKING_ENABLED = False
     settings.FORGETFUL_SCOPES = "*"
     settings.SKILLS_ENABLED = False
+    settings.SESSIONS_ENABLED = False
     settings.FILES_ENABLED = False
     settings.PLANNING_ENABLED = False
     settings.ACTIVITY_ENABLED = False

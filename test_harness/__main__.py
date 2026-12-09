@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from test_harness.config import HarnessConfig
-from test_harness.container import AgentContainer, ensure_image
+from test_harness.container import AgentContainer, ensure_image, walkthrough_hosts
 from test_harness.server import HarnessInfraError, ThrowawayForgetful
 from test_harness.walkthrough import SkillRunResult, Walkthrough
 
@@ -69,14 +69,13 @@ async def _run(config: HarnessConfig) -> int:
 
     ensure_image(rebuild=config.rebuild_image)
 
-    server = ThrowawayForgetful(run_dir=run_dir)
+    bind_host, container_host = walkthrough_hosts()
+    server = ThrowawayForgetful(run_dir=run_dir, host=bind_host)
     print("booting throwaway Forgetful ...")
     server.start()
-    # From inside the container 127.0.0.1 is the container itself; Docker Desktop
-    # routes host.docker.internal back to the WSL host (verified empirically).
     container = AgentContainer(
         config, run_dir,
-        server_url=server.url.replace("127.0.0.1", "host.docker.internal"),
+        server_url=f"http://{container_host}:{server.port}",
     )
     try:
         catalog = sorted(
@@ -85,6 +84,8 @@ async def _run(config: HarnessConfig) -> int:
         )
         print(f"seeding {len(catalog)} skills into the throwaway instance ...")
         await server.seed_skills(config.skills_dir, catalog)
+        if "forgetful-recall" in config.skills:
+            await server.seed_session_recall()
 
         print("starting sandbox container (installs the working tree) ...")
         await asyncio.to_thread(container.start)

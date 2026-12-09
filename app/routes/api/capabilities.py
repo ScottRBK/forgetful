@@ -15,6 +15,7 @@ from app.models.file_models import FileCreate
 from app.models.memory_models import MemoryCreate
 from app.models.plan_models import CriterionCreate, PlanCreate, TaskCreate
 from app.models.project_models import ProjectCreate
+from app.models.session_models import SessionAppend, SessionCreate
 from app.models.skill_models import SkillCreate
 
 CORE_MODELS: dict[str, type[BaseModel]] = {
@@ -61,6 +62,9 @@ def published_limits() -> dict[str, dict[str, dict[str, int]]]:
             **field_limits(FileCreate),
             "data": {"max_decoded_bytes": settings.FILE_MAX_SIZE_BYTES},
         }
+    if settings.SESSIONS_ENABLED:
+        limits["session"] = field_limits(SessionCreate)
+        limits["session_append"] = field_limits(SessionAppend)
     if settings.SKILLS_ENABLED:
         limits["skill"] = field_limits(SkillCreate)
         limits["skill_bundle"] = {
@@ -79,6 +83,7 @@ def register(mcp: FastMCP):
         return JSONResponse({
             "schema_version": 1,
             "capabilities": {
+                "sessions": settings.SESSIONS_ENABLED,
                 "planning": settings.PLANNING_ENABLED,
                 "skills": settings.SKILLS_ENABLED,
                 "files": settings.FILES_ENABLED,

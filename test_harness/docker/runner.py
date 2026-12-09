@@ -77,6 +77,7 @@ def main() -> int:
     parser.add_argument("--skill-dir", type=Path)
     parser.add_argument("--health", action="store_true")
     args = parser.parse_args()
+    os.environ["PATH"] = "/harness:" + os.environ["PATH"]
     if args.health:
         asyncio.run(health())
     else:

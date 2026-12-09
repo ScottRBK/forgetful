@@ -54,6 +54,7 @@ from app.routes.api import (
     memories,
     plans,
     projects,
+    sessions,
     skills,
     tasks,
 )
@@ -70,6 +71,7 @@ from app.services.memory_service import MemoryService
 from app.services.plan_service import PlanService
 from app.services.project_service import ProjectService
 from app.services.re_embedding_service import ReEmbeddingService
+from app.services.session_service import SessionService
 from app.services.skill_service import SkillService
 from app.services.task_service import TaskService
 from app.services.user_service import UserService
@@ -197,7 +199,9 @@ class StreamingASGITransport(ASGITransport):
 
 
 # Clear child/association tables before their parents, leaving migration history intact.
+
 ALL_TABLES = [
+    "agent_session_projects", "agent_session_records", "agent_sessions",
     "activity_log",
     "task_dependencies",
     "criteria",
@@ -443,6 +447,8 @@ async def postgres_app(
             task_service=task_service,
         )
 
+        session_service = SessionService(repos["session"]) if settings.SESSIONS_ENABLED else None
+        mcp.session_service = session_service
         mcp.user_service = user_service
         mcp.memory_service = memory_service
         mcp.project_service = project_service
@@ -468,6 +474,7 @@ async def postgres_app(
 
         register_all_tools_metadata(
             registry=registry,
+            session_service=session_service,
             user_service=user_service,
             memory_service=memory_service,
             re_embedding_service=ReEmbeddingService(repos["memory"], embedding_adapter),
@@ -503,6 +510,8 @@ async def postgres_app(
     tasks.register(mcp)
     if settings.FILES_ENABLED:
         files.register(mcp)
+    if settings.SESSIONS_ENABLED:
+        sessions.register(mcp)
     skills.register(mcp)
     meta_tools.register(mcp)
 
