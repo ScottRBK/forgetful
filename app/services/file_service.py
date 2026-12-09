@@ -183,6 +183,49 @@ class FileService:
 
         return file
 
+    async def get_file_memories(
+        self,
+        user_id: UUID,
+        file_id: int,
+    ) -> tuple[list[int], int, list[tuple[int, str]]]:
+        """Get all memories linked to a specific file
+
+        Args:
+            user_id: User ID for ownership verification
+            file_id: File ID to get memories for
+
+        Returns:
+            Tuple of (memory_ids_list, count, memories) where memories is a list of
+            (memory_id, title) tuples in the same order as memory_ids_list
+
+        Raises:
+            NotFoundError: If file not found or not owned by user
+        """
+        logger.info(
+            "getting file memories",
+            extra={
+                "file_id": file_id,
+                "user_id": str(user_id),
+            },
+        )
+
+        memories = await self.file_repo.get_file_memories(
+            user_id=user_id,
+            file_id=file_id,
+        )
+        memory_ids = [memory_id for memory_id, _ in memories]
+
+        logger.info(
+            "file memories retrieved",
+            extra={
+                "file_id": file_id,
+                "count": len(memory_ids),
+                "user_id": str(user_id),
+            },
+        )
+
+        return memory_ids, len(memory_ids), memories
+
     async def list_files(
         self,
         user_id: UUID,

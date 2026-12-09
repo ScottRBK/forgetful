@@ -100,6 +100,33 @@ def register(mcp: FastMCP):
 
         return JSONResponse(file.model_dump(mode="json"))
 
+    @mcp.custom_route("/api/v1/files/{file_id}/memories", methods=["GET"])
+    async def get_file_memories(request: Request) -> JSONResponse:
+        """Get all memories linked to a file."""
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            file_id = parse_path_int(request, "file_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            memory_ids, count, memories = await mcp.file_service.get_file_memories(
+                user_id=user.id,
+                file_id=file_id,
+            )
+        except NotFoundError:
+            return JSONResponse({"error": "File not found"}, status_code=404)
+
+        return JSONResponse({
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        })
+
     @mcp.custom_route("/api/v1/files", methods=["POST"])
     async def create_file(request: Request) -> JSONResponse:
         """Create a new file."""

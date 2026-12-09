@@ -12,7 +12,11 @@ from app.models.file_models import File, FileCreate, FileSummary, FileUpdate
 from app.repositories.sqlite.project_reference import ensure_project_owned
 from app.repositories.sqlite.resource_rows import build_file_row, file_model
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
-from app.repositories.sqlite.sqlite_tables import FilesTable
+from app.repositories.sqlite.sqlite_tables import (
+    FilesTable,
+    MemoryTable,
+    memory_file_association,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -333,3 +337,64 @@ class SqliteFileRepository:
     def _to_file_model(file_table: FilesTable) -> File:
         """Convert ORM model to Pydantic model, encoding data as base64"""
         return file_model(file_table)
+
+    async def get_file_memories(
+        self,
+        user_id: UUID,
+        file_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific file
+
+        Args:
+            user_id: User ID for ownership verification
+            file_id: File ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples ordered by memory_id
+
+        Raises:
+            NotFoundError: If file not found or not owned by user
+        """
+        try:
+            async with self.db_adapter.session(user_id) as session:
+                # First verify the file exists and is owned by user
+                file_stmt = select(FilesTable.id).where(
+                    FilesTable.id == file_id,
+                    FilesTable.user_id == str(user_id),
+                )
+                file_result = await session.execute(file_stmt)
+                if file_result.scalar_one_or_none() is None:
+                    raise NotFoundError(f"File {file_id} not found")
+
+                # Query the association table for memory id/title pairs
+                stmt = select(
+                    memory_file_association.c.memory_id,
+                    MemoryTable.title,
+                ).select_from(
+                    memory_file_association,
+                ).join(
+                    MemoryTable,
+                    MemoryTable.id == memory_file_association.c.memory_id,
+                ).where(
+                    memory_file_association.c.file_id == file_id,
+                    MemoryTable.user_id == str(user_id),
+                ).order_by(
+                    memory_file_association.c.memory_id,
+                )
+
+                result = await session.execute(stmt)
+                return [(row.memory_id, row.title) for row in result]
+
+        except NotFoundError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed to get file memories",
+                exc_info=True,
+                extra={
+                    "user_id": str(user_id),
+                    "file_id": file_id,
+                    "error": str(e),
+                },
+            )
+            raise

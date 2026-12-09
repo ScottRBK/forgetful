@@ -904,6 +904,25 @@ List one page of documents.
 
 Get a single document by ID.
 
+### GET /api/v1/documents/{id}/memories
+
+List the memories linked to a document. The complete set is returned, not a page.
+
+**Response:**
+```json
+{
+  "memory_ids": [4, 9],
+  "count": 2,
+  "memories": [
+    {"id": 4, "title": "Migration checklist"},
+    {"id": 9, "title": "Incident review"}
+  ]
+}
+```
+
+A document with no linked memories returns empty lists and a `count` of 0. A missing document,
+or one owned by another user, returns HTTP 404.
+
 ### POST /api/v1/documents
 
 Create a new document.
@@ -1043,6 +1062,22 @@ List one page of file summaries, without base64 file data.
 Use the individual file endpoint when its data is needed. See
 [resource list pagination and migration](#resource-list-pagination-and-migration)
 for ordering, validation, filtering and client transition rules.
+
+### GET /api/v1/files/{id}/memories
+
+List the memories linked to a file. The complete set is returned, not a page.
+
+**Response:**
+```json
+{
+  "memory_ids": [4],
+  "count": 1,
+  "memories": [{"id": 4, "title": "Migration checklist"}]
+}
+```
+
+A file with no linked memories returns empty lists and a `count` of 0. A missing file, or one
+owned by another user, returns HTTP 404.
 
 ---
 

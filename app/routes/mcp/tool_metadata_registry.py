@@ -1451,6 +1451,26 @@ def register_document_tools_metadata(
             ],
             "tags": ["document", "delete", "remove"],
         },
+        {
+            "name": "get_document_memories",
+            "description": "Get all memories linked to a specific document",
+            "parameters": [
+                {"name": "document_id", "type": "int", "description": "ID of the document to get memories for", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": "Dictionary with memory_ids (list of int), count (int), and memories "
+                       "(list of {id, title} objects, same order as memory_ids). "
+                       "Always the complete set; not paginated",
+            "examples": [
+                'execute_forgetful_tool("get_document_memories", {"document_id": 1})',
+                (
+                    '# Returns: {"memory_ids": [4, 9], "count": 2, "memories": '
+                    '[{"id": 4, "title": "Migration checklist"}, '
+                    '{"id": 9, "title": "Incident review"}]}'
+                ),
+            ],
+            "tags": ["document", "memory", "query", "linking"],
+        },
     ]
 
     for tool_def in tools:
@@ -2305,6 +2325,25 @@ def register_file_tools_metadata(
                 'execute_forgetful_tool("delete_file", {"file_id": 1})',
             ],
             "tags": ["file", "delete", "remove"],
+        },
+        {
+            "name": "get_file_memories",
+            "description": "Get all memories linked to a specific file",
+            "parameters": [
+                {"name": "file_id", "type": "int", "description": "ID of the file to get memories for", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": "Dictionary with memory_ids (list of int), count (int), and memories "
+                       "(list of {id, title} objects, same order as memory_ids). "
+                       "Always the complete set; not paginated",
+            "examples": [
+                'execute_forgetful_tool("get_file_memories", {"file_id": 1})',
+                (
+                    '# Returns: {"memory_ids": [4], "count": 1, "memories": '
+                    '[{"id": 4, "title": "Migration checklist"}]}'
+                ),
+            ],
+            "tags": ["file", "memory", "query", "linking"],
         },
     ]
 
