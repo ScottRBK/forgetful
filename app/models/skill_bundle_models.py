@@ -12,6 +12,7 @@ from app.models.code_artifact_models import CodeArtifact, CodeArtifactCreate
 from app.models.document_models import Document, DocumentCreate
 from app.models.file_models import File, FileCreate
 from app.models.skill_models import Skill
+from app.models.write_plugin_models import PluginWarning
 
 BundleKind = Literal["document", "code_artifact", "file"]
 _WINDOWS_DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
@@ -215,6 +216,7 @@ class SkillBundleMember(BaseModel):
 class SkillBundleImportResult(BaseModel):
     skill: Skill
     members: list[SkillBundleMember]
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class PreparedBundleResource(BaseModel):
