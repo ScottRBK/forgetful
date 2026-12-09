@@ -18,6 +18,7 @@ from app.models.plan_models import (
     TaskPriority,
     TaskState,
     TaskSummary,
+    TaskTitleEntry,
     TaskUpdate,
 )
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
@@ -444,6 +445,31 @@ class PostgresTaskRepository:
             return [Criterion.model_validate(c) for c in result.scalars().all()]
 
     # ---- Dependencies ----
+
+    async def list_task_titles_by_ids(
+        self,
+        user_id: UUID,
+        task_ids: list[int],
+    ) -> list[TaskTitleEntry]:
+        """Return id and title for the caller-owned tasks among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        if not task_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(TasksTable.id, TasksTable.title).where(
+                    TasksTable.user_id == user_id,
+                    TasksTable.id.in_(task_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            TaskTitleEntry(id=task_id, title=by_id[task_id])
+            for task_id in task_ids
+            if task_id in by_id
+        ]
 
     async def add_dependency(
         self, user_id: UUID, task_id: int, depends_on_task_id: int,

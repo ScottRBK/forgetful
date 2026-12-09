@@ -27,7 +27,7 @@ from app.models.memory_models import (
     MemoryUpdate,
 )
 from app.models.write_plugin_models import MemoryLinkResult
-from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_int_param, parse_path_int
 from app.routes.write_plugin_responses import (
     MemoryCreateWriteResponse,
     MemoryLifecycleResponse,
@@ -209,6 +209,32 @@ def register(mcp: FastMCP):
         )
 
         return JSONResponse(response.model_dump(mode="json"))
+
+    @mcp.custom_route("/api/v1/memories/resolve", methods=["GET"])
+    async def resolve_memories(request: Request) -> JSONResponse:
+        """Resolve memory IDs to titles.
+
+        Registered before /api/v1/memories/{memory_id} so the literal path wins.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            memory_ids = parse_int_list_param(request.query_params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if memory_ids is None:
+            return JSONResponse({"error": "ids query param is required"}, status_code=400)
+
+        entries = await mcp.memory_service.list_titles_by_ids(
+            user_id=user.id,
+            memory_ids=memory_ids,
+        )
+        return JSONResponse({
+            "memories": [entry.model_dump(mode="json") for entry in entries],
+        })
 
     @mcp.custom_route("/api/v1/memories/{memory_id}", methods=["GET"])
     async def get_memory(request: Request) -> JSONResponse:
