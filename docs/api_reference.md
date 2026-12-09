@@ -190,6 +190,7 @@ List memories with pagination, sorting, and filtering.
 | `updated_to` | string | - | Inclusive updated-at ceiling, ISO 8601 with timezone |
 | `tags` | string | - | Comma-separated tags |
 | `include_obsolete` | bool | false | Include obsolete memories |
+| `ids` | string | - | Comma-separated memory IDs to restrict the page to (max 100) |
 
 Sorting is deterministic. Supported `sort_by` values are `created_at`, `updated_at`,
 `importance`, `title` and `project_name`. `title` and `project_name` order by raw UTF-8
@@ -213,6 +214,15 @@ semantic search.
 compare in UTC, and include both endpoints. Naive, date-only, malformed, reversed or
 invalid-offset values return HTTP 400. A raw `+` in a query string decodes as a space;
 encode it as `%2B`, or send `Z`.
+
+`ids` narrows the page to the listed memories and is intended for resolving a set of
+references in one request. It is a filter on this list, not a lookup: ownership and
+every other filter still apply, and the result is paginated, so a caller resolving N
+ids must send `limit` of at least N and check `total`. Ids that are missing, owned by
+another user, obsolete without `include_obsolete`, or excluded by any other supplied
+filter are omitted rather than reported. A response never distinguishes "does not
+exist" from "not yours". More than 100 ids, an empty `ids=`, or a value that is not a
+comma-separated list of integers returns HTTP 400.
 
 **Response:**
 ```json
@@ -1915,13 +1925,16 @@ Delete a plan. Cascades to all tasks, criteria, and dependencies under the plan.
 
 ### GET /api/v1/tasks
 
-Query tasks for a plan. The `plan_id` query parameter is required.
+Query tasks for a plan, or a specific set of tasks. Either `plan_id` or `ids` is
+required; supplying neither returns HTTP 400 with `plan_id query param is required`.
+Supplying both scopes the page to that plan and those ids.
 
 **Query Parameters:**
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `plan_id` | int | yes | Filter by plan |
+| `plan_id` | int | conditional | Filter by plan; required unless `ids` is supplied |
+| `ids` | string | conditional | Comma-separated task IDs (max 100); required unless `plan_id` is supplied |
 | `state` | string | no | Filter by state: `todo`, `doing`, `waiting`, `done`, `cancelled` |
 | `priority` | string | no | Filter by priority: `P0`, `P1`, `P2`, `P3` |
 | `assigned_agent` | string | no | Filter by assigned agent |
@@ -1952,6 +1965,11 @@ Query tasks for a plan. The `plan_id` query parameter is required.
   "offset": 0
 }
 ```
+
+`ids` exists because dependency and reference lists can span plans, and the list
+endpoint was otherwise scoped to one plan. Ownership still applies, so ids owned by
+another user are omitted rather than reported, and the result is paginated. The same
+validation as the memories `ids` filter applies.
 
 ### GET /api/v1/tasks/{task_id}
 

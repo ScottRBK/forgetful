@@ -632,6 +632,7 @@ class MemoryService:
             importance_max: int | None = None,
             updated_from: datetime | None = None,
             updated_to: datetime | None = None,
+            memory_ids: list[int] | None = None,
     ) -> tuple[list[Memory], int]:
         """Retrieve memories with pagination, sorting, and filtering.
 
@@ -650,6 +651,8 @@ class MemoryService:
             importance_max: Maximum importance score (optional)
             updated_from: Inclusive updated-at floor, normalized to UTC (optional)
             updated_to: Inclusive updated-at ceiling, normalized to UTC (optional)
+            memory_ids: Optional filter to only return these memory IDs
+            memory_ids: Optional filter to only return these memory IDs
 
         Returns:
             Tuple of (memories, total_count) where total_count is count before pagination
@@ -669,6 +672,7 @@ class MemoryService:
             importance_max=importance_max,
             updated_from=updated_from,
             updated_to=updated_to,
+            memory_ids=memory_ids,
         )
 
     async def get_memory_links_incident_to(

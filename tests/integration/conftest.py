@@ -546,6 +546,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         importance_max: int | None = None,
         updated_from: datetime | None = None,
         updated_to: datetime | None = None,
+        memory_ids: list[int] | None = None,
     ) -> tuple[list[Memory], int]:
         """Get memories with pagination, sorting, and filtering"""
         if sort_by in {"title", "project_name"}:
@@ -571,6 +572,12 @@ class InMemoryMemoryRepository(MemoryRepository):
             memories = [
                 m for m in memories if any(pid in m.project_ids for pid in project_ids)
             ]
+
+        # Apply explicit id filter. The dict above is already scoped to the user,
+        # so ids owned by someone else cannot match.
+        if memory_ids is not None:
+            wanted = set(memory_ids)
+            memories = [m for m in memories if m.id in wanted]
 
         # Apply tag filter (OR logic)
         if tags:
@@ -1959,9 +1966,22 @@ class InMemoryTaskRepository(TaskRepository):
         return summaries
 
 
-    async def list_tasks_page(self, user_id: UUID, plan_id: int, state: TaskState | None=None, priority: TaskPriority | None=None, assigned_agent: str | None=None, *, limit: int, offset: int) -> tuple[list[TaskSummary], int]:
+    async def list_tasks_page(self, user_id: UUID, plan_id: int | None, state: TaskState | None=None, priority: TaskPriority | None=None, assigned_agent: str | None=None, *, limit: int, offset: int, task_ids: list[int] | None = None) -> tuple[list[TaskSummary], int]:
         """Explicit in-memory test seam; full-list filters remain authoritative."""
-        rows = await self.list_tasks(user_id=user_id, plan_id=plan_id, state=state, priority=priority, assigned_agent=assigned_agent)
+        if plan_id is None and not task_ids:
+            raise ValueError("list_tasks_page requires plan_id or task_ids")
+        if plan_id is None:
+            allowed = set(task_ids)
+            rows = [
+                row
+                for row in (await self.list_tasks_for_user(user_id=user_id, plan_ids=None))
+                if row.id in allowed
+            ]
+        else:
+            rows = await self.list_tasks(user_id=user_id, plan_id=plan_id, state=state, priority=priority, assigned_agent=assigned_agent)
+            if task_ids:
+                allowed = set(task_ids)
+                rows = [row for row in rows if row.id in allowed]
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=False)
         return rows[offset:offset + limit], len(rows)
 

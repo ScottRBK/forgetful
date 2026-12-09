@@ -131,17 +131,25 @@ class PostgresTaskRepository:
     async def list_tasks_page(
         self,
         user_id: UUID,
-        plan_id: int,
+        plan_id: int | None,
         state: TaskState | None = None,
         priority: TaskPriority | None = None,
         assigned_agent: str | None = None,
         *,
         limit: int,
         offset: int,
+        task_ids: list[int] | None = None,
     ) -> tuple[list[TaskSummary], int]:
         """Return a counted SQL page using only summary columns."""
+        if plan_id is None and not task_ids:
+            raise ValueError("list_tasks_page requires plan_id or task_ids")
+
         async with self.db_adapter.session(user_id) as session:
-            conditions = [TasksTable.user_id == user_id, TasksTable.plan_id == plan_id]
+            conditions = [TasksTable.user_id == user_id]
+            if plan_id is not None:
+                conditions.append(TasksTable.plan_id == plan_id)
+            if task_ids:
+                conditions.append(TasksTable.id.in_(task_ids))
             if state:
                 conditions.append(TasksTable.state == state.value)
             if priority:

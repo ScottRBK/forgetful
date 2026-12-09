@@ -29,7 +29,7 @@ from app.models.plan_models import (
     TaskUpdate,
 )
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_path_int
 from app.routes.plan_plugin_responses import (
     CriterionWriteResponse,
     PlanningDeleteResponse,
@@ -48,7 +48,7 @@ def register(mcp: FastMCP):
 
     @mcp.custom_route("/api/v1/tasks", methods=["GET"])
     async def list_tasks(request: Request) -> JSONResponse:
-        """Query tasks. plan_id is required.
+        """Query tasks. plan_id is required unless ids is supplied.
 
         Pagination: limit 1-100 (default 20), offset >= 0 (default 0).
         """
@@ -62,11 +62,16 @@ def register(mcp: FastMCP):
             limit, offset = parse_list_pagination(params)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        try:
+            task_ids = parse_int_list_param(params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
         plan_id_str = params.get("plan_id")
-        if not plan_id_str:
+        if not plan_id_str and task_ids is None:
             return JSONResponse({"error": "plan_id query param is required"}, status_code=400)
 
-        plan_id = int(plan_id_str)
+        plan_id = int(plan_id_str) if plan_id_str else None
         state_str = params.get("state")
         priority_str = params.get("priority")
         assigned_agent = params.get("assigned_agent")
@@ -79,6 +84,7 @@ def register(mcp: FastMCP):
             limit=limit,
             offset=offset, plan_id=plan_id,
             state=state, priority=priority, assigned_agent=assigned_agent,
+            task_ids=task_ids,
         )
         return JSONResponse({
             "tasks": [t.model_dump(mode="json") for t in tasks],

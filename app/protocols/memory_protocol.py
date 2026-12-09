@@ -144,6 +144,7 @@ class MemoryRepository(Protocol):
             importance_max: int | None = None,
             updated_from: datetime | None = None,
             updated_to: datetime | None = None,
+            memory_ids: list[int] | None = None,
     ) -> tuple[list[Memory], int]:
         """Get memories with pagination, sorting, and filtering.
 
@@ -162,6 +163,7 @@ class MemoryRepository(Protocol):
             importance_max: Maximum importance score (optional)
             updated_from: Inclusive updated-at floor, normalized to UTC (optional)
             updated_to: Inclusive updated-at ceiling, normalized to UTC (optional)
+            memory_ids: Optional filter to only return these memory IDs
 
         Returns:
             Tuple of (memories, total_count) where total_count is
