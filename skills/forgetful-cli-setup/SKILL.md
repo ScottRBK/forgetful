@@ -52,15 +52,15 @@ Done when: both succeed against the intended target (local or the remote URL).
 
 ## The machine contract
 
-For scripts and agents, pass `--json` on data commands — `tools`, `call`, `memory`, and
-`project` verbs: results are machine JSON, errors arrive as `{"error": ...}` on stderr. `auth`
+For scripts and agents, pass `--json` on data commands — `tools`, `call`, `memory`, `project`, and
+`session` verbs: results are machine JSON, errors arrive as `{"error": ...}` on stderr. `auth`
 subcommands are human-oriented and don't take `--json`. Exit codes are contractual — `0`
 success, `1` tool or runtime error, `2` usage error. Parse output, branch on exit code.
 
 ## The discovery ladder
 
 1. **Curated verbs** for the common paths: `forgetful memory search|save|get|recent`,
-   `forgetful project list`.
+   `forgetful project list`, and `forgetful session list|get|records|turns`.
 2. **`forgetful tools list [--category <c>]`** to discover every registry operation.
 3. **`forgetful tools info <operation>`** for the schema.
 4. **`forgetful call <operation> --args '<JSON>'`** to invoke anything the registry has.
@@ -75,7 +75,7 @@ same operations.
   for MCP clients that spawn a process).
 - Database via env: `DATABASE=SQLite` with `SQLITE_PATH` (file) or `SQLITE_MEMORY=true`
   (ephemeral), or `DATABASE=Postgres` with `POSTGRES_HOST/PORT/DB/USER/PASSWORD`.
-- Feature flags (default off): `SKILLS_ENABLED`, `FILES_ENABLED`, `PLANNING_ENABLED` —
+- Feature flags (default off): `SKILLS_ENABLED`, `FILES_ENABLED`, `PLANNING_ENABLED`, `SESSIONS_ENABLED` —
   discovery reflects whatever is enabled.
 - After changing embedding provider or model: `forgetful re-embed --dry-run` to preview,
   then `forgetful re-embed` (batch size tunable via `--batch-size`).

@@ -26,6 +26,8 @@ from app.repositories.embeddings.embedding_adapter import (
     OllamaEmbeddingsAdapter,
     OpenAIEmbeddingsAdapter,
 )
+from app.repositories.session_repository import SqlSessionRepository
+from app.repositories.sqlite import sqlite_tables
 from app.repositories.sqlite.activity_repository import SqliteActivityRepository
 from app.repositories.sqlite.code_artifact_repository import (
     SqliteCodeArtifactRepository,
@@ -55,6 +57,7 @@ from app.routes.api import (
     memories,
     plans,
     projects,
+    sessions,
     skills,
     tasks,
 )
@@ -72,6 +75,7 @@ from app.services.memory_service import MemoryService
 from app.services.plan_service import PlanService
 from app.services.project_service import ProjectService
 from app.services.re_embedding_service import ReEmbeddingService
+from app.services.session_service import SessionService
 from app.services.skill_service import SkillService
 from app.services.task_service import TaskService
 from app.services.user_service import UserService
@@ -87,6 +91,8 @@ from app.services.user_service import UserService
 # Tests in test_feature_flags_sqlite.py automatically pick up new entries.
 # ============================================================================
 
+
+
 @dataclass
 class FeatureFlagDef:
     """Definition of a feature-flagged capability."""
@@ -99,6 +105,10 @@ class FeatureFlagDef:
 
 
 FEATURE_FLAGS: dict[str, FeatureFlagDef] = {
+    "sessions": FeatureFlagDef(
+        categories=["session"], sample_tools=["list_sessions", "get_session", "list_session_records", "list_session_turns"],
+        route_prefixes=["/api/v1/sessions"],
+    ),
     "planning": FeatureFlagDef(
         categories=["plan", "task"],
         sample_tools=["create_plan", "create_task", "claim_task", "transition_task"],
@@ -170,6 +180,7 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
 
     # Save original settings
     original_sqlite_memory = settings.SQLITE_MEMORY
+    original_sessions = settings.SESSIONS_ENABLED
     original_database = settings.DATABASE
 
     # Override to use in-memory SQLite database for testing
@@ -180,6 +191,7 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
     if enabled_features is None:
         enabled_features = set(FEATURE_FLAGS.keys())
 
+    settings.SESSIONS_ENABLED = "sessions" in enabled_features
     try:
         # Create database adapter with in-memory SQLite
         db_adapter = SqliteDatabaseAdapter()
@@ -222,6 +234,10 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
             code_artifact_service = CodeArtifactService(code_artifact_repository, event_bus=None)
             document_service = DocumentService(document_repository, event_bus=None)
             entity_service = EntityService(entity_repository, event_bus=None)
+
+            session_service = (SessionService(SqlSessionRepository(db_adapter, sqlite_tables, sqlite=True))
+                               if settings.SESSIONS_ENABLED else None)
+            mcp.session_service = session_service
 
             # Feature-flagged services
             plan_service = None
@@ -276,6 +292,7 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
             # Register tools — optional services passed as None when disabled
             register_all_tools_metadata(
                 registry=registry,
+                session_service=session_service,
                 user_service=user_service,
                 memory_service=memory_service,
                 re_embedding_service=ReEmbeddingService(memory_repository, embedding_adapter),
@@ -311,6 +328,9 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
         graph.register(mcp)
         activity.register(mcp)
 
+        if settings.SESSIONS_ENABLED:
+            sessions.register(mcp)
+
         # Feature-flagged routes
         if "files" in enabled_features:
             files.register(mcp)
@@ -332,6 +352,7 @@ async def build_sqlite_app(embedding_adapter, reranker_adapter, enabled_features
         except (RuntimeError, asyncio.CancelledError):
             pass
     finally:
+        settings.SESSIONS_ENABLED = original_sessions
         settings.DATABASE = original_database
         settings.SQLITE_MEMORY = original_sqlite_memory
 

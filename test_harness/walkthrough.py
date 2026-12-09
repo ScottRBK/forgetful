@@ -20,6 +20,7 @@ from typing import Any, Literal, Protocol
 from test_harness.config import HarnessConfig
 from test_harness.prompts import build_prompt
 from test_harness.report import ReportLoad, load_report
+from test_harness.session_recall import check_recall
 
 _FIXTURE_ORIGIN = "https://github.com/scottrbk/uat-fixture-calc.git"
 _FIXTURE_FILES = {
@@ -145,6 +146,8 @@ class Walkthrough:
         workspace = prepare_workspace(skill_dir, skill, self.config.skills_dir)
         prompt = build_prompt(skill)
         (skill_dir / "prompt.txt").write_text(prompt)
+        audit = self.run_dir / "session-reads.jsonl"
+        audit_offset = audit.stat().st_size if skill == "forgetful-recall" and audit.exists() else 0
         started = time.time()
 
         outcome = await self.runner.run_session(
@@ -170,6 +173,11 @@ class Walkthrough:
             error = "stream ended without a result event with content 'ok'"
         else:
             status, error = "completed", ""
+
+        if skill == "forgetful-recall" and status == "completed":
+            missing = check_recall(skill_dir, self.run_dir, audit_offset)
+            if missing:
+                status, error = "error", "Session recall failed: " + ", ".join(missing)
 
         terminal = result_events[-1] if result_events else {}
         result = SkillRunResult(

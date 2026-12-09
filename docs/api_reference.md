@@ -102,6 +102,7 @@ hardcoded route. This project-specific endpoint is separate from OAuth's standar
   "schema_version": 1,
   "capabilities": {
     "planning": true,
+    "sessions": false,
     "skills": false,
     "files": true,
     "activity_stream": false
@@ -127,6 +128,7 @@ Each value maps directly to the settings singleton:
 | Capability | Setting | Meaning |
 |------------|---------|---------|
 | `planning` | `PLANNING_ENABLED` | Plans and tasks are enabled together. |
+| `sessions` | `SESSIONS_ENABLED` | ACP session routes and recall tools are enabled. |
 | `skills` | `SKILLS_ENABLED` | Skill operations are enabled. |
 | `files` | `FILES_ENABLED` | File operations are enabled. |
 | `activity_stream` | `ACTIVITY_ENABLED` | Activity tracking and live streaming are enabled. |
@@ -151,7 +153,8 @@ authentication and authorization requirements.
 
 The core types are `memory`, `entity`, `entity_relationship`, `document`, `code_artifact` and
 `project`. Optional types appear only when their feature is enabled: `plan`, `task` and
-`criterion` for planning, `file` for files, and `skill` and `skill_bundle` for skills.
+`criterion` for planning, `file` for files, `skill` and `skill_bundle` for skills, and
+`session` and `session_append` for session project and record counts.
 
 Limits come from the same request models that validate writes, so a configured limit such as
 `MEMORY_CONTENT_MAX_LENGTH` is published when the server starts. A value at the limit is accepted;
@@ -571,6 +574,39 @@ def collect_pages(base_url, resource, array_key, filters, headers):
 
 This detects missing progress, duplicates, and changed totals; it is not a
 transactional snapshot guarantee under concurrent writes.
+
+## Sessions
+
+Enable `SESSIONS_ENABLED=true`. Each path is relative to `/api/v1/sessions`.
+All resources belong to the resolved user. Authenticated writes require a producer
+credential with an explicit `write:sessions` grant. Missing and foreign IDs return 404.
+
+| Method | Path | Request and result |
+| --- | --- | --- |
+| POST | collection | Send `{"source":{"namespace":"my-store","agent_name":"opencode"},"info":{"sessionId":"native-id","cwd":"/repo"},"project_ids":[]}`. Returns `{id,created}`, 201 on creation or 200 on replay. |
+| GET | collection | Filter by exact `project_id`, `cwd` or `agent`. Returns `sessions,total,limit,offset`. Default 20, maximum 100. Most recently stored change first. |
+| GET | `/{id}` | Full source, ACP info, projects and storage timestamps. |
+| PUT | `/{id}` | Replace `info` and/or `project_ids`. Omitted fields are retained. Supply `[]` to unlink every project. Native identity is immutable. |
+| POST | `/{id}/records` | Send `{"records":[...]}`. A record has `kind` (prompt, update, result, error), raw ACP `payload`, `stream_id`, `record_id` and optional `request_id`, `sequence`, `occurred_at`. Returns `inserted,already_present`. Conflicting retries return 409 and roll back the batch. |
+| GET | `/{id}/records` | Returns `records,next_cursor`. Default 20, maximum 100. Pass `full=true` to read original payloads. Previews carry `preview=true`. |
+| GET | `/{id}/turns` | Returns `turns,next_cursor`. Default 10, maximum 50. Read messages, merged tool patches, stop reason/errors and source references. |
+| DELETE | `/{id}` | Deletes the session, its records and memberships. Returns 204. |
+
+Record and turn pages accept `stream_id`, `newest_first`, `limit`, and `cursor`.
+Reuse ordering and stream when following a cursor. Records are ordered by receipt.
+Within a stream, turns use source sequence when the window has a complete set
+of unique sequence numbers. Otherwise they use receipt order and flag conflicting
+sequence evidence. A new prompt starts a turn. A prior prompt without an outcome
+stays partial. When explicit request IDs demonstrate overlapping turns, unkeyed
+updates with multiple possible owners remain partial and unattributed. Turn views use at most 2,048 records and a 512 KiB history window per call. A turn
+crossing a window or lacking a clear prompt/outcome is marked partial.
+Request bodies are limited to 4 MiB, batches to 100 records, each record to 256 KiB
+of compact ASCII JSON, each indexed identity component to 900 encoded bytes,
+and membership to 1,000 project IDs. Source agent names allow 256 characters
+and working directories 4,096.
+Record responses have a 512 KiB budget. The session ID in a URL is Forgetful's integer
+ID. Create/retry identity uses the owner, source namespace and native ACP sessionId.
+[Example session and records](../test_harness/fixtures/session_recall.json).
 
 ## Projects
 

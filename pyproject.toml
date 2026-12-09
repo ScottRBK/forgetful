@@ -3,7 +3,7 @@ name = "forgetful-ai"
 dynamic = ["version"]
 description = "MCP Server for AI Agent Memory - persistent, semantically-searchable memory for AI agents"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.16"
 license = {text = "MIT"}
 authors = [{name = "Scott", email = "scott@scottrbk.dev"}]
 classifiers = [
@@ -15,6 +15,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
+    "agent-client-protocol==1.1.0",
     "aiosqlite==0.22.1",
     "alembic==1.18.4",
     "asyncpg==0.31.0",

@@ -26,10 +26,31 @@ Operations are named by registry name (`query_memory`, `get_recent_memories`, ..
 via whichever surface this agent has:
 
 - **MCP**: `execute_forgetful_tool(tool_name="query_memory", arguments={...})`
-- **CLI**: `forgetful call query_memory --args '{"query": "..."}' --json`
+- **CLI**: `forgetful call query_memory --args '{"query":"invoice rounding","query_context":"Resume work on the invoice tests"}' --json`
 
 Get any operation's schema at runtime: `how_to_use_forgetful_tool` (MCP) or
 `forgetful tools info <operation>` (CLI) — schemas are deliberately not repeated here.
+
+## Resume a coding session
+
+When the user asks what happened during a previous run, look for the optional
+`session` tool category. Find the project’s sessions, then read the latest turns.
+
+```bash
+forgetful session list --project "Project name" --json
+forgetful session turns 42 --latest 2 --json
+```
+
+With MCP, call `list_projects` with `{}` and match the project name in
+`projects` to its integer `id`. Use that ID as `project_id` in `list_sessions`
+or in the `project_ids` array for memory searches. Then call `list_session_turns`
+with the session list entry’s `id` as `session_id`, `newest_first=true` and `limit=2`. An untitled session’s
+first prompt and working directory can help identify it. Cite the session, stream
+and source record IDs for a failure or next step. A partial turn may continue on
+another page. Follow `next_cursor` with the same ordering and stream filter.
+Use `list_session_records` with `full=true` for original tool output and
+`get_session` for source metadata. The corresponding CLI commands are
+`forgetful session records 42 --full` and `forgetful session get 42`.
 
 ## Step 1 — Shape the query
 

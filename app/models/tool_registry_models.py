@@ -21,6 +21,7 @@ class ToolCategory(StrEnum):
     PLAN = "plan"
     TASK = "task"
     FILE = "file"
+    SESSION = "session"
     SKILL = "skill"
 
 class ToolParameter(BaseModel):

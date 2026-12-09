@@ -225,6 +225,8 @@ _EXECUTE_TASK_SECTION = """
 def _build_category_list() -> str:
     """Build the valid category filter list based on enabled features."""
     categories = ["user", "memory", "project", "code_artifact", "document", "entity", "linking"]
+    if settings.SESSIONS_ENABLED:
+        categories.append("session")
     if settings.SKILLS_ENABLED:
         categories.append("skill")
     if settings.FILES_ENABLED:
@@ -237,6 +239,8 @@ def _build_category_list() -> str:
 def _build_tool_categories_line() -> str:
     """Build the tool categories pipe-separated line for execute_forgetful_tool."""
     categories = ["memory", "project", "entity", "document", "code_artifact", "linking", "user"]
+    if settings.SESSIONS_ENABLED:
+        categories.append("session")
     if settings.SKILLS_ENABLED:
         categories.append("skill")
     if settings.FILES_ENABLED:
@@ -320,6 +324,8 @@ Discover available tools, optionally filtered by category
 {_DISCOVER_CORE_SECTIONS}""",
     ]
 
+    if settings.SESSIONS_ENABLED:
+        parts.append("\n    Sessions: list_sessions, get_session, list_session_records, list_session_turns")
     if settings.SKILLS_ENABLED:
         parts.append(_DISCOVER_SKILL_SECTION)
     if settings.FILES_ENABLED:

@@ -949,6 +949,7 @@ def register_all_tools_metadata(
     task_service=None,
     file_service=None,
     skill_service=None,
+    session_service=None,
 ):
     """Register all tool metadata and implementations
 
@@ -1014,6 +1015,10 @@ def register_all_tools_metadata(
         skill_adapters = create_skill_adapters(skill_service, user_service)
         register_skill_tools_metadata(registry, skill_adapters)
         logger.info("Skill tools registered")
+
+    if session_service is not None:
+        from app.routes.mcp.session_tools import register_session_tools
+        register_session_tools(registry, session_service)
 
     # Log summary
     categories = registry.list_categories()

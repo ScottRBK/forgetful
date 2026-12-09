@@ -1,0 +1,50 @@
+{
+  "session": {
+    "source": {"namespace": "uat/synthetic", "agent_name": "fixture"},
+    "info": {"sessionId": "uat-rounding-1", "cwd": "/workspace/invoice-rounding"}
+  },
+  "records": [
+    {
+      "stream_id": "run-1", "record_id": "prompt", "sequence": 0,
+      "request_id": 1, "kind": "prompt",
+      "payload": {
+        "sessionId": "uat-rounding-1",
+        "prompt": [{"type": "text", "text": "Check the invoice rounding regression and leave a next step."}]
+      }
+    },
+    {
+      "stream_id": "run-1", "record_id": "test-start", "sequence": 1,
+      "kind": "update",
+      "payload": {"sessionId": "uat-rounding-1", "update": {
+        "sessionUpdate": "tool_call", "toolCallId": "pytest-1",
+        "title": "Run the rounding tests", "kind": "execute", "status": "in_progress"
+      }}
+    },
+    {
+      "stream_id": "run-1", "record_id": "test-result", "sequence": 2,
+      "kind": "update",
+      "payload": {"sessionId": "uat-rounding-1", "update": {
+        "sessionUpdate": "tool_call_update", "toolCallId": "pytest-1", "status": "failed",
+        "rawOutput": {"exit_code": 1, "stdout": "FAILED test_invoice_rounds_after_discount: expected 10.25, got 10.24"}
+      }}
+    },
+    {
+      "stream_id": "run-1", "record_id": "next-step-1", "sequence": 3,
+      "kind": "update",
+      "payload": {"sessionId": "uat-rounding-1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Trace the discount calculation "}
+      }}
+    },
+    {
+      "stream_id": "run-1", "record_id": "next-step-2", "sequence": 4,
+      "kind": "update",
+      "payload": {"sessionId": "uat-rounding-1", "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "before rounding the invoice total."}
+      }}
+    },
+    {
+      "stream_id": "run-1", "record_id": "done", "sequence": 5,
+      "request_id": 1, "kind": "result", "payload": {"stopReason": "end_turn"}
+    }
+  ]
+}

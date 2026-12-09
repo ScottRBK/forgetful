@@ -168,6 +168,8 @@ class Settings(BaseSettings):
     DOCUMENT_CONTENT_MAX_LENGTH: int = 100000    # ~100KB for large documents
     DOCUMENT_TAGS_MAX_COUNT: int = 10            # For categorization
 
+    SESSIONS_ENABLED: bool = False  # ACP session storage and recall
+
     # Files Feature Flag
     FILES_ENABLED: bool = False                  # Enable file storage tools and routes
 
