@@ -57,3 +57,9 @@ the file ID in its content, so recall surfaces the pointer.
 
 Done when: at least one route reaches the file — its project, a linked procedure, or a
 citing memory.
+
+## File Plugin (administrator)
+
+When `FILE_WRITE_PLUGIN` is configured, create/update/delete may return `plugin_warnings` or
+fail with `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` before persistence. After-save
+warnings are advisory; the mutation already succeeded.
