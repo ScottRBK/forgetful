@@ -1,10 +1,15 @@
-"""Detached contexts and results for trusted Memory, Entity, and Document write plugins."""
+"""Detached contexts and results for trusted Memory, Entity, Document, and Code Artifact write plugins."""
 
 from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.models.code_artifact_models import (
+    CodeArtifact,
+    CodeArtifactCreate,
+    CodeArtifactUpdate,
+)
 from app.models.document_models import Document, DocumentCreate, DocumentUpdate
 from app.models.entity_models import (
     Entity,
@@ -194,6 +199,45 @@ class DocumentDeleteResult(BaseModel):
     plugin_warnings: list[PluginWarning] = Field(default_factory=list)
 
 
+CodeArtifactOperation = Literal["create", "update", "delete"]
+
+
+class CodeArtifactDeleteSubmission(BaseModel):
+    artifact_id: int
+
+
+class CodeArtifactWriteRequest(BaseModel):
+    """Detached domain snapshots; operation distinguishes create, update, and delete."""
+
+    operation: CodeArtifactOperation
+    user_id: UUID
+    submitted: CodeArtifactCreate | CodeArtifactUpdate | CodeArtifactDeleteSubmission
+    previous: CodeArtifact | None
+    proposed: CodeArtifactCreate | None
+
+
+class CodeArtifactSavedRequest(BaseModel):
+    operation: Literal["create", "update"]
+    user_id: UUID
+    saved: CodeArtifact
+    previous: CodeArtifact | None
+
+
+class CodeArtifactDeletedRequest(BaseModel):
+    operation: Literal["delete"] = "delete"
+    user_id: UUID
+    deleted_artifact_id: int
+    previous: CodeArtifact
+
+
+class CodeArtifactWriteResult(BaseModel):
+    artifact: CodeArtifact
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+class CodeArtifactDeleteResult(BaseModel):
+    deleted: bool
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
 EntityRelationshipOperation = Literal["create", "update", "delete"]
 
 
