@@ -60,7 +60,14 @@ from app.routes.mcp.query_memory_format import (
     project_query_memory_result,
     require_query_memory_response_format,
 )
-from app.routes.plan_plugin_responses import PlanWriteResponse, TaskTransitionResponse
+from app.routes.plan_plugin_responses import (
+    CriterionWriteResponse,
+    PlanningDeleteResponse,
+    PlanWriteResponse,
+    TaskDependencyWriteResponse,
+    TaskTransitionResponse,
+    TaskWriteResponse,
+)
 from app.routes.write_plugin_responses import (
     CodeArtifactDeleteResponse,
     CodeArtifactWriteResponse,
@@ -2152,7 +2159,18 @@ class TaskToolAdapters:
             agent_version=agent_version,
             agent_model=agent_model,
         )
-        return await self.task_service.create_task(user_id=user.id, task_data=task_data)
+        try:
+            write_result = await self.task_service.create_task(
+                user_id=user.id, task_data=task_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+
+        return TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def update_task(
         self,
@@ -2188,8 +2206,18 @@ class TaskToolAdapters:
             agent_model=agent_model,
         )
         task_data = TaskUpdate(**updated_dict)
-        return await self.task_service.update_task(
-            user_id=user.id, task_id=task_id, task_data=task_data,
+        try:
+            write_result = await self.task_service.update_task(
+                user_id=user.id, task_id=task_id, task_data=task_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        if not write_result:
+            return None
+        return TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
         )
 
     async def get_task(self, task_id: int, ctx: Context):
@@ -2250,9 +2278,17 @@ class TaskToolAdapters:
             )
         task_id = self._action_id(task_id, "task_id")
         user = await get_user_from_auth(ctx)
-        return await self.task_service.claim_task(
-            user_id=user.id, task_id=task_id,
-            agent_id=agent_id, expected_version=version,
+        try:
+            claim_result = await self.task_service.claim_task(
+                user_id=user.id, task_id=task_id,
+                agent_id=agent_id, expected_version=version,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return TaskTransitionResponse(
+            **claim_result.task.model_dump(), plugin_warnings=claim_result.plugin_warnings,
         )
 
     async def transition_task(
@@ -2279,10 +2315,15 @@ class TaskToolAdapters:
             ) from None
         task_id = self._action_id(task_id, "task_id")
         user = await get_user_from_auth(ctx)
-        result = await self.task_service.transition_task(
-            user_id=user.id, task_id=task_id,
-            new_state=new_state, expected_version=version,
-        )
+        try:
+            result = await self.task_service.transition_task(
+                user_id=user.id, task_id=task_id,
+                new_state=new_state, expected_version=version,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
         return TaskTransitionResponse(**result.task.model_dump(), plugin_warnings=result.plugin_warnings)
 
     async def add_criterion(
@@ -2293,9 +2334,18 @@ class TaskToolAdapters:
     ):
         from app.models.plan_models import CriterionCreate
         user = await get_user_from_auth(ctx)
-        return await self.task_service.add_criterion(
-            user_id=user.id, task_id=task_id,
-            criterion_data=CriterionCreate(description=description),
+        try:
+            write_result = await self.task_service.add_criterion(
+                user_id=user.id, task_id=task_id,
+                criterion_data=CriterionCreate(description=description),
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def verify_criterion(
@@ -2306,17 +2356,33 @@ class TaskToolAdapters:
     ):
         from app.models.plan_models import CriterionUpdate
         user = await get_user_from_auth(ctx)
-        return await self.task_service.update_criterion(
-            user_id=user.id, criterion_id=criterion_id,
-            criterion_data=CriterionUpdate(met=met),
+        try:
+            write_result = await self.task_service.update_criterion(
+                user_id=user.id, criterion_id=criterion_id,
+                criterion_data=CriterionUpdate(met=met),
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def delete_criterion(self, criterion_id: int, ctx: Context):
         user = await get_user_from_auth(ctx)
-        success = await self.task_service.delete_criterion(
-            user_id=user.id, criterion_id=criterion_id,
-        )
-        return {"success": success}
+        try:
+            result = await self.task_service.delete_criterion(
+                user_id=user.id, criterion_id=criterion_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
     async def add_dependency(
         self,
@@ -2328,9 +2394,18 @@ class TaskToolAdapters:
         task_id = self._action_id(task_id, "task_id")
         depends_on_task_id = self._action_id(depends_on_task_id, "depends_on_task_id")
         user = await get_user_from_auth(ctx)
-        return await self.task_service.add_dependency(
-            user_id=user.id, task_id=task_id,
-            depends_on_task_id=depends_on_task_id,
+        try:
+            write_result = await self.task_service.add_dependency(
+                user_id=user.id, task_id=task_id,
+                depends_on_task_id=depends_on_task_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return TaskDependencyWriteResponse(
+            **write_result.dependency.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def remove_dependency(
@@ -2340,11 +2415,18 @@ class TaskToolAdapters:
         ctx: Context,
     ):
         user = await get_user_from_auth(ctx)
-        success = await self.task_service.remove_dependency(
-            user_id=user.id, task_id=task_id,
-            depends_on_task_id=depends_on_task_id,
-        )
-        return {"success": success}
+        try:
+            result = await self.task_service.remove_dependency(
+                user_id=user.id, task_id=task_id,
+                depends_on_task_id=depends_on_task_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
 
 def create_task_adapters(task_service, user_service) -> dict[str, Any]:

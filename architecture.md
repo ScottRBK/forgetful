@@ -38,6 +38,8 @@ flowchart TD
     FilePlugin --> FileCallable["FilePlugin: create, update, delete mappings"]
     Services --> SkillPlugin["SkillWritePluginService: before_save and advisory after_save"]
     SkillPlugin --> SkillCallable["SkillPlugin: create, update, delete mappings"]
+    Services --> TaskPlugin["TaskWritePluginService: before_save and advisory after_save"]
+    TaskPlugin --> TaskCallable["TaskPlugin: task, criterion and dependency operation mappings"]
     Bootstrap --> Loader["config.write_plugin: trusted module:object loaders"]
     Loader -. supplies registration .-> WritePlugin
     Loader -. supplies registration .-> EntityWritePlugin
@@ -45,6 +47,7 @@ flowchart TD
     Loader -. supplies registration .-> CodeArtifactPlugin
     Loader -. supplies registration .-> FilePlugin
     Loader -. supplies registration .-> SkillPlugin
+    Loader -. supplies registration .-> TaskPlugin
     SQLite["SQLite repositories"] -. implements .-> Contracts
     Postgres["PostgreSQL repositories"] -. implements .-> Contracts
     SQLite --> SQLiteDB["SQLite adapter and sqlite-vec"]
@@ -232,6 +235,19 @@ the plugin, while `import_skill_bundle` fires `create` once for the skill row; i
 do not reach any plugin. Deleting a skill cascades its association rows and its
 `skill_bundle_resources` rows, but leaves the documents, files and code artifacts those resources
 referenced in place.
+
+**Task Plugin:** mirrors the Memory Plugin contract for task create, metadata update, state
+transition, claim and delete, plus criterion add/update/delete and dependency add/remove, via
+`load_task_plugin`, `TaskPlugin`, and `TaskWritePluginService`, wired only when `PLANNING_ENABLED`
+builds the service. A transition fires as `transition` and a claim as `claim`; both carry the full
+post-write `Task` in `proposed`, because `TaskCreate` has no state field. Version checks, state-machine
+validation, and the criterion and dependency rules run before any handler, and transition and claim
+re-run those checks after the handler while create re-checks plan status, since no version guard covers
+those gaps. A dependency add
+re-runs its existence, same-plan and cycle checks after the handler, since no version guard covers
+that insert. Deleting a task cascades its criteria and its dependency rows in both directions,
+silently unblocking tasks that depended on it, without firing an edge hook for the rows the cascade
+removed; deleting a plan cascades its tasks without a task hook.
 
 **Memory Plugin:** `app/config/write_plugin.py` loads one trusted `module:object` registration before
 costly resources. `MemoryPlugin` in `app/protocols/write_plugin_protocol.py` owns copied, frozen

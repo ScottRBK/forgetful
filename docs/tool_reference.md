@@ -1824,7 +1824,8 @@ Create a task within a plan.
 - `dependency_ids` (optional): List of task IDs this task depends on
 
 **Returns:**
-- Created task with `task_id`
+- Flat task object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1858,7 +1859,8 @@ Update task metadata (not state - use `transition_task` for state changes).
 - `priority` (optional): Updated priority
 
 **Returns:**
-- Updated task object
+- Flat task object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -1928,7 +1930,8 @@ Claim a task for an agent. Uses optimistic locking to prevent concurrent claims.
 - `version` (required): Current task version (for optimistic locking)
 
 **Returns:**
-- Updated task object with new version
+- Flat task object with the agent assigned, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1956,7 +1959,8 @@ Transition a task to a new state. Uses optimistic locking to prevent conflicting
 - `version` (required): Current task version (for optimistic locking)
 
 **Returns:**
-- Updated task object with new state and version
+- Flat updated task with new state, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1992,7 +1996,9 @@ Add an acceptance criterion to a task.
 - `description` (required): Criterion description
 
 **Returns:**
-- Created criterion with `criterion_id`
+- Flat criterion object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2015,7 +2021,9 @@ Mark an acceptance criterion as met or unmet.
 - `met` (required): Whether the criterion is met (`true`/`false`)
 
 **Returns:**
-- Updated criterion object
+- Updated criterion object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2034,7 +2042,9 @@ Delete an acceptance criterion from a task.
 - `criterion_id` (required): Criterion ID
 
 **Returns:**
-- Confirmation of deletion
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Task Plugin is configured.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2050,7 +2060,9 @@ Add a dependency between tasks. The dependent task cannot proceed until the depe
 - `depends_on_task_id` (required): Task that must be completed first
 
 **Returns:**
-- Confirmation of dependency creation
+- Flat dependency object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2073,7 +2085,9 @@ Remove a dependency between tasks.
 - `depends_on_task_id` (required): Task to remove as dependency
 
 **Returns:**
-- Confirmation of dependency removal
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Task Plugin is configured.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python

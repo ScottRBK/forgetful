@@ -1,5 +1,5 @@
 """Detached contexts and results for trusted Memory, Entity, Document, Code Artifact,
-File, and Skill write plugins."""
+File, Skill, and Task write plugins."""
 
 from typing import Literal, Self
 from uuid import UUID
@@ -22,6 +22,17 @@ from app.models.entity_models import (
 )
 from app.models.file_models import File, FileCreate, FileUpdate
 from app.models.memory_models import Memory, MemoryCreate, MemorySummary, MemoryUpdate
+from app.models.plan_models import (
+    Criterion,
+    CriterionCreate,
+    CriterionUpdate,
+    Task,
+    TaskCreate,
+    TaskDependency,
+    TaskDependencyCreate,
+    TaskState,
+    TaskUpdate,
+)
 from app.models.skill_models import Skill, SkillCreate, SkillUpdate
 
 MemoryOperation = Literal["create", "update", "obsolete", "restore"]
@@ -322,6 +333,159 @@ class SkillWriteResult(BaseModel):
 
 class SkillDeleteResult(BaseModel):
     deleted: bool
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+TaskOperation = Literal[
+    "create",
+    "update",
+    "transition",
+    "claim",
+    "delete",
+    "criterion_add",
+    "criterion_update",
+    "criterion_delete",
+    "dependency_add",
+    "dependency_remove",
+]
+
+
+class TaskDeleteSubmission(BaseModel):
+    task_id: int
+
+
+class TaskTransitionSubmission(BaseModel):
+    """A state change, which TaskUpdate deliberately cannot express."""
+
+    task_id: int
+    state: TaskState
+    expected_version: int
+
+
+class TaskClaimSubmission(BaseModel):
+    """A claim: assign an agent and move to doing in one version-checked write."""
+
+    task_id: int
+    agent_id: str
+    expected_version: int
+
+
+class CriterionAddSubmission(BaseModel):
+    """A new acceptance criterion, with the task it belongs to."""
+
+    task_id: int
+    criterion: CriterionCreate
+
+
+class CriterionUpdateSubmission(BaseModel):
+    """A criterion patch; the identity travels with it because the route is id-scoped."""
+
+    criterion_id: int
+    criterion: CriterionUpdate
+
+
+class CriterionDeleteSubmission(BaseModel):
+    criterion_id: int
+
+
+class DependencyRemoveSubmission(BaseModel):
+    """An edge identified by both endpoints; the row id is not part of the API."""
+
+    task_id: int
+    depends_on_task_id: int
+
+
+class TaskWriteRequest(BaseModel):
+    """Detached domain snapshots; operation distinguishes every hooked write.
+
+    ``proposed`` is a ``TaskCreate`` for metadata writes and a full ``Task`` for a state
+    transition or claim. A state change cannot be represented as a ``TaskCreate`` because
+    that model has no state field, so those operations carry the complete post-write task
+    instead. Criterion and dependency operations carry the criterion or edge they change,
+    because they alter what completing the task requires without rewriting the task row.
+    ``proposed`` is ``None`` on delete, and on a dependency removal.
+    """
+
+    operation: TaskOperation
+    user_id: UUID
+    submitted: (
+        TaskCreate | TaskUpdate | TaskTransitionSubmission | TaskClaimSubmission
+        | TaskDeleteSubmission | CriterionAddSubmission | CriterionUpdateSubmission
+        | CriterionDeleteSubmission | TaskDependencyCreate | DependencyRemoveSubmission
+    )
+    previous: Task | Criterion | TaskDependency | None
+    proposed: TaskCreate | Task | CriterionCreate | Criterion | TaskDependencyCreate | None
+
+
+class TaskSavedRequest(BaseModel):
+    operation: Literal["create", "update", "transition", "claim"]
+    user_id: UUID
+    saved: Task
+    previous: Task | None
+
+
+class TaskDeletedRequest(BaseModel):
+    operation: Literal["delete"] = "delete"
+    user_id: UUID
+    deleted_task_id: int
+    previous: Task
+
+
+class CriterionSavedRequest(BaseModel):
+    """A stored criterion, after an add or an update."""
+
+    operation: Literal["criterion_add", "criterion_update"]
+    user_id: UUID
+    task_id: int
+    saved: Criterion
+    previous: Criterion | None
+
+
+class CriterionDeletedRequest(BaseModel):
+    operation: Literal["criterion_delete"] = "criterion_delete"
+    user_id: UUID
+    deleted_criterion_id: int
+    previous: Criterion
+
+
+class DependencyAddedRequest(BaseModel):
+    """A stored dependency edge."""
+
+    operation: Literal["dependency_add"] = "dependency_add"
+    user_id: UUID
+    saved: TaskDependency
+
+
+class DependencyRemovedRequest(BaseModel):
+    """A removed edge; the prior snapshot carries both endpoints and the row id."""
+
+    operation: Literal["dependency_remove"] = "dependency_remove"
+    user_id: UUID
+    previous: TaskDependency
+
+
+class TaskWriteResult(BaseModel):
+    task: Task
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+class CriterionWriteResult(BaseModel):
+    criterion: Criterion
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+class CriterionDeleteResult(BaseModel):
+    success: bool
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+class DependencyWriteResult(BaseModel):
+    dependency: TaskDependency
+    plugin_warnings: list[PluginWarning] = Field(default_factory=list)
+
+
+class DependencyDeleteResult(BaseModel):
+    success: bool
     plugin_warnings: list[PluginWarning] = Field(default_factory=list)
 
 

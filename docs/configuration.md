@@ -918,6 +918,50 @@ Indirect mutations of a skill row fire nothing either:
 
 Those indirect changes do not invoke the plugin.
 
+### Task Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `TASK_WRITE_PLUGIN` | empty | Importable `module:object` containing a `TaskPlugin` |
+| `TASK_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `TASK_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to task `create`, metadata `update`, state transition, claim and `delete`
+through `TaskService`, and to the criterion and dependency edits that change what completing a
+task requires. Active only when `PLANNING_ENABLED` is set, because the task service is not built
+otherwise. Delete before-save uses `TaskDeleteSubmission`; `proposed` is `None` for delete. A
+transition and a claim carry the full post-write `Task` in `proposed`, because `TaskCreate` has
+no state field. No-op updates and deletes of a missing row skip both phases. A before-save allow
+decision does not bypass repository ownership checks or version checks. The version check and
+the state-machine validation run before any handler.
+
+| Path | Operation | `proposed` |
+| --- | --- | --- |
+| `create_task` | `create` | `TaskCreate` with the fields as they will be stored |
+| `update_task` | `update` | `TaskCreate` merged from the stored task and the patch |
+| `transition_task` | `transition` | the full `Task`, with the new state and `version + 1` |
+| `claim_task` | `claim` | the full `Task`, with `state=doing`, the assigned agent and `version + 1` |
+| `delete_task` | `delete` | `None` |
+| `add_criterion` | `criterion_add` | `CriterionCreate` |
+| `update_criterion` | `criterion_update` | the full `Criterion` after the patch |
+| `delete_criterion` | `criterion_delete` | `None` |
+| `add_dependency` | `dependency_add` | the requested edge as `TaskDependencyCreate` |
+| `remove_dependency` | `dependency_remove` | `None` |
+
+Inline `criteria` and `dependency_ids` on `create_task` stay inside `create`; they do not fire `criterion_add` or `dependency_add`.
+
+Deleting a task cascades at the database, in both dependency directions:
+
+| Action | Effect | Task plugin fires |
+| --- | --- | --- |
+| Delete a task | its `task_criteria` rows cascade | yes for the deleted task |
+| Delete a task | `task_dependencies` rows cascade in both directions | yes for the deleted task only |
+| Delete a plan | all of its tasks cascade away | no |
+
+Those indirect changes do not invoke the plugin. Task deletion surfaces on REST only; there is
+no MCP tool for it, so no CLI path either.
+
 ## Memory Configuration
 
 These settings control the atomic memory system's behavior and constraints.

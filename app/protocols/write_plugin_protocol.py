@@ -11,6 +11,10 @@ from app.models.write_plugin_models import (
     CodeArtifactOperation,
     CodeArtifactSavedRequest,
     CodeArtifactWriteRequest,
+    CriterionDeletedRequest,
+    CriterionSavedRequest,
+    DependencyAddedRequest,
+    DependencyRemovedRequest,
     DocumentDeletedRequest,
     DocumentOperation,
     DocumentSavedRequest,
@@ -39,6 +43,10 @@ from app.models.write_plugin_models import (
     SkillOperation,
     SkillSavedRequest,
     SkillWriteRequest,
+    TaskDeletedRequest,
+    TaskOperation,
+    TaskSavedRequest,
+    TaskWriteRequest,
     WriteDecision,
 )
 
@@ -329,6 +337,47 @@ class SkillPlugin:
             for operation, handler in handlers.items():
                 if operation not in get_args(SkillOperation):
                     raise ValueError(f"{phase} contains an unsupported skill operation")
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class TaskBeforeSave(Protocol):
+    async def __call__(self, request: TaskWriteRequest) -> WriteDecision:
+        ...
+
+
+class TaskAfterSave(Protocol):
+    async def __call__(
+        self,
+        request: (
+            TaskSavedRequest | TaskDeletedRequest | CriterionSavedRequest
+            | CriterionDeletedRequest | DependencyAddedRequest | DependencyRemovedRequest
+        ),
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class TaskPlugin:
+    """One administrator registration for the hooked task write paths."""
+
+    before_save: Mapping[TaskOperation, TaskBeforeSave] = field(default_factory=dict)
+    after_save: Mapping[TaskOperation, TaskAfterSave] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(TaskOperation):
+                    raise ValueError(f"{phase} contains an unsupported task operation")
                 if not inspect.iscoroutinefunction(handler):
                     raise ValueError(f"{phase} handlers must be async functions")
                 try:
