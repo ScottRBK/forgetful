@@ -2100,6 +2100,7 @@ class PlanToolAdapters:
         return PlanWriteResponse(**result.plan.model_dump(), plugin_warnings=result.plugin_warnings)
 
     async def delete_plan(self, plan_id: int, ctx: Context):
+        plan_id = _coerce_int_id(plan_id, "plan_id")
         user = await get_user_from_auth(ctx)
         try:
             result = await self.plan_service.delete_plan(user_id=user.id, plan_id=plan_id)

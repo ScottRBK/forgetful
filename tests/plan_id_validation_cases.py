@@ -86,6 +86,16 @@ class PlanIdValidationCases:
         with pytest.raises(ToolError, match=id_error("get_plan", "plan_id")):
             await call(mcp_client, "get_plan", plan_id=value)
 
+    @pytest.mark.parametrize("value", [True, None, "", "1.5", 1.5, [], {}])
+    async def test_invalid_delete_plan_ids_never_mutate(self, mcp_client, value):
+        await setup_plans(mcp_client)
+        before = await snapshot_all_plans(mcp_client)
+
+        with pytest.raises(ToolError, match=id_error("delete_plan", "plan_id")):
+            await call(mcp_client, "delete_plan", plan_id=value)
+
+        assert await snapshot_all_plans(mcp_client) == before
+
     @pytest.mark.parametrize("value", [True, False, "", "1.5", 1.5, [], {}])
     async def test_invalid_list_plan_project_ids_raise(self, mcp_client, value):
         await setup_plans(mcp_client)
@@ -134,6 +144,29 @@ class PlanIdValidationCases:
                 plan_id=plans[0]["id"],
             )
             assert untouched_after == untouched_before
+
+    @pytest.mark.parametrize("representation", ["int", "float", "string", "spaced"])
+    async def test_delete_plan_id_compatibility(self, mcp_client, representation):
+        _, plans = await setup_plans(mcp_client)
+        target = plans[1]
+        plan_id = encode_id(target["id"], representation)
+        untouched_before = await call(
+            mcp_client,
+            "get_plan",
+            plan_id=plans[0]["id"],
+        )
+
+        result = await call(mcp_client, "delete_plan", plan_id=plan_id)
+
+        assert result["success"] is True
+        untouched_after = await call(
+            mcp_client,
+            "get_plan",
+            plan_id=plans[0]["id"],
+        )
+        assert untouched_after == untouched_before
+        with pytest.raises(ToolError, match="not found"):
+            await call(mcp_client, "get_plan", plan_id=target["id"])
 
     @pytest.mark.parametrize("action", ["create_plan", "list_plans"])
     @pytest.mark.parametrize("representation", ["int", "float", "string", "spaced"])
