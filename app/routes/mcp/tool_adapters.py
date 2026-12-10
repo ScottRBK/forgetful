@@ -2234,6 +2234,7 @@ class TaskToolAdapters:
         )
 
     async def delete_task(self, task_id: int, ctx: Context):
+        task_id = _coerce_int_id(task_id, "task_id")
         user = await get_user_from_auth(ctx)
         try:
             result = await self.task_service.delete_task(user_id=user.id, task_id=task_id)
