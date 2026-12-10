@@ -117,7 +117,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             file_data = FileCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": validation_errors(e)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_input=False, include_context=False)},
+                status_code=400,
+            )
 
         try:
             write_result = await mcp.file_service.create_file(
@@ -153,7 +156,10 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = FileUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": validation_errors(e)}, status_code=400)
+            return JSONResponse(
+                {"error": validation_errors(e, include_input=False, include_context=False)},
+                status_code=400,
+            )
 
         try:
             write_result = await mcp.file_service.update_file(

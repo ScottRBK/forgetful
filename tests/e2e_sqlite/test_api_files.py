@@ -164,6 +164,43 @@ class TestFileAPICrud:
         assert response.status_code == 400
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bad_data",
+        ["aGVs!bG8=", "aGVs\u00a0bG8=", " \n\t", "aGVsbG8"],
+    )
+    async def test_create_file_rejects_invalid_base64(self, http_client, bad_data):
+        """POST /api/v1/files rejects invalid base64 without creating a row."""
+        payload = {
+            "filename": "invalid.txt",
+            "description": "Invalid base64 data",
+            "data": bad_data,
+            "mime_type": "text/plain",
+        }
+        response = await http_client.post("/api/v1/files", json=payload)
+        assert response.status_code == 400
+        errors = response.json()["error"]
+        assert isinstance(errors, list)
+        assert any("valid base64" in error["msg"] for error in errors)
+
+        list_response = await http_client.get("/api/v1/files")
+        assert list_response.status_code == 200
+        assert list_response.json()["total"] == 0
+
+    @pytest.mark.asyncio
+    async def test_create_file_accepts_whitespace_wrapped_base64(self, http_client):
+        """POST /api/v1/files accepts valid base64 containing ASCII whitespace."""
+        wrapped_data = f"{SMALL_FILE_DATA[:10]}\n{SMALL_FILE_DATA[10:]}\n"
+        payload = {
+            "filename": "wrapped.txt",
+            "description": "Whitespace-wrapped base64 data",
+            "data": wrapped_data,
+            "mime_type": "text/plain",
+        }
+        response = await http_client.post("/api/v1/files", json=payload)
+        assert response.status_code == 201
+        assert response.json()["size_bytes"] == 13
+
+    @pytest.mark.asyncio
     async def test_get_file(self, http_client):
         """GET /api/v1/files/{id} returns the file with data."""
         # Create first
@@ -219,6 +256,63 @@ class TestFileAPICrud:
         assert data["data"] == new_data
         assert data["tags"] == ["updated"]
         assert data["size_bytes"] == len(b"Updated content!")
+
+    @pytest.mark.asyncio
+    async def test_update_file_accepts_whitespace_wrapped_base64(self, http_client):
+        """PUT /api/v1/files/{id} accepts line-wrapped base64 data."""
+        create_response = await http_client.post("/api/v1/files", json={
+            "filename": "update-wrapped.txt",
+            "description": "Original content",
+            "data": SMALL_FILE_DATA,
+            "mime_type": "text/plain",
+            "tags": ["original"],
+        })
+        assert create_response.status_code == 201
+        file_id = create_response.json()["id"]
+
+        new_content = b"New line-wrapped content"
+        new_data = base64.b64encode(new_content).decode("utf-8")
+        wrapped_data = f"{new_data[:10]}\n{new_data[10:]}\n"
+        response = await http_client.put(
+            f"/api/v1/files/{file_id}",
+            json={"data": wrapped_data},
+        )
+        assert response.status_code == 200
+
+        get_response = await http_client.get(f"/api/v1/files/{file_id}")
+        assert get_response.status_code == 200
+        data = get_response.json()
+        assert data["size_bytes"] == len(new_content)
+        assert base64.b64decode(data["data"]) == new_content
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bad_data",
+        ["aGVs!bG8=", "aGVs\u00a0bG8=", " \n\t", "aGVsbG8"],
+    )
+    async def test_update_file_rejects_invalid_base64(self, http_client, bad_data):
+        """PUT /api/v1/files/{id} rejects invalid base64 without changing data."""
+        create_response = await http_client.post("/api/v1/files", json={
+            "filename": "update-invalid.txt",
+            "description": "Original valid data",
+            "data": SMALL_FILE_DATA,
+            "mime_type": "text/plain",
+        })
+        assert create_response.status_code == 201
+        file_id = create_response.json()["id"]
+
+        response = await http_client.put(
+            f"/api/v1/files/{file_id}",
+            json={"data": bad_data},
+        )
+        assert response.status_code == 400
+        errors = response.json()["error"]
+        assert isinstance(errors, list)
+        assert any("valid base64" in error["msg"] for error in errors)
+
+        get_response = await http_client.get(f"/api/v1/files/{file_id}")
+        assert get_response.status_code == 200
+        assert get_response.json()["data"] == SMALL_FILE_DATA
 
     @pytest.mark.asyncio
     async def test_update_file_not_found(self, http_client):
