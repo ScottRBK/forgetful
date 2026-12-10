@@ -12,7 +12,7 @@ async def snapshot_plan_tasks(client, plan_id):
 
 
 class TaskIdValidationCases:
-    @pytest.mark.parametrize("value", [True, None, "", "1.5", 1.5, [], {}])
+    @pytest.mark.parametrize("value", [True, False, None, "", "1.5", 1.5, [], {}])
     async def test_invalid_delete_task_ids_never_delete(self, mcp_client, value):
         first, _ = await setup_tasks(mcp_client)
         before = await snapshot_plan_tasks(mcp_client, first["plan_id"])
