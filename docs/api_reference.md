@@ -2054,7 +2054,8 @@ changes nothing skips the plugin entirely.
 
 Delete a task.
 
-Deletion is REST-only: there is no MCP tool for it, so it has no CLI path either.
+The `delete_task` MCP tool and the CLI (`forgetful call delete_task`) use the same service
+operation.
 
 **Response:**
 ```json
@@ -2337,4 +2338,5 @@ or `plan_auto_completion_unavailable`; do not retry the task as if it failed.
 Warn mode can complete the parent with a warning. Other post-commit failures and
 genuine cancellation retain existing propagation; inspect persisted state before
 retrying. Read/list results and stored state contain no transient warnings.
-Plan/task deletion stays REST-only; database cascades do not dispatch per-row hooks.
+Plan/task deletion is also available through the `delete_plan` and `delete_task` MCP tools;
+database cascades do not dispatch per-row hooks.

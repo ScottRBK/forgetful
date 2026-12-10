@@ -126,6 +126,7 @@ _DISCOVER_PLAN_SECTION = """
     **Plan Tools** - Organize tasks and track goals within projects
     - create_plan: Create plan with title, project_id, goal, context
     - update_plan: Modify plan metadata (PATCH semantics)
+    - delete_plan: Permanently delete plan with its tasks (archive to keep a record)
     - get_plan: Retrieve plan details by ID
     - list_plans: List plans with project/status/exact external_ref filters"""
 
@@ -134,6 +135,7 @@ _DISCOVER_TASK_SECTION = """
     **Task Tools** - Task management with state machine and dependencies
     - create_task: Create task within a plan with criteria and dependencies
     - update_task: Modify task metadata (PATCH semantics)
+    - delete_task: Permanently delete task (cancel to keep a record)
     - get_task: Retrieve task with criteria and dependencies
     - query_tasks: Query tasks with state/priority/agent filters
     - claim_task: Assign task to agent (optimistic concurrency)

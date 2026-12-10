@@ -81,7 +81,7 @@ async def test_rest_delete_maps_policy_errors(policy_app, marker, status):
     assert (await bounded(http.get(f"/api/v1/plans/{plan_id}"))).status_code == 200
 
 
-async def test_mcp_warning_errors_reads_and_no_new_delete_tools(policy_app):
+async def test_mcp_warning_errors_and_reads(policy_app):
     app, client, _ = policy_app
     pid = (await project(client))["id"]
     created = await bounded(execute_tool(client, "create_plan", {"project_id": pid, "title": "warn"}))
@@ -95,8 +95,41 @@ async def test_mcp_warning_errors_reads_and_no_new_delete_tools(policy_app):
     assert "plugin_warnings" not in await bounded(execute_tool(client, "get_plan", {"plan_id": created["id"]}))
     listing = await bounded(execute_tool(client, "list_plans", {}))
     assert all("plugin_warnings" not in p for p in listing["plans"])
-    discovered = await bounded(client.call_tool("discover_forgetful_tools", {}))
-    assert "delete_plan" not in str(discovered.data) and "delete_task" not in str(discovered.data)
+
+
+async def test_mcp_delete_returns_flat_warnings(policy_app):
+    _, client, _ = policy_app
+    pid = (await project(client))["id"]
+    created = await bounded(execute_tool(client, "create_plan", {"project_id": pid, "title": "plain"}))
+    await bounded(execute_tool(client, "update_plan", {"plan_id": created["id"], "title": "post_warn"}))
+
+    deleted = await bounded(execute_tool(client, "delete_plan", {"plan_id": created["id"]}))
+    repeated = await bounded(execute_tool(client, "delete_plan", {"plan_id": created["id"]}))
+
+    assert deleted["success"] is True
+    assert [w["code"] for w in deleted["plugin_warnings"]] == ["PLAN_POLICY", "PLAN_AFTER"]
+    assert repeated == {"success": False}
+
+
+@pytest.mark.parametrize("marker,code", [
+    ("blocked", "PLAN_PLUGIN_REJECTED"), ("error", "PLAN_PLUGIN_UNAVAILABLE"),
+])
+async def test_mcp_delete_maps_policy_errors(policy_app, marker, code):
+    app, client, http = policy_app
+    pid = (await project(client))["id"]
+    created = await bounded(execute_tool(client, "create_plan", {"project_id": pid, "title": "plain"}))
+    # Seed the marker through the owned repository to target delete, not create policy.
+    from app.models.plan_models import PlanUpdate
+    from app.models.user_models import UserCreate
+    user = await app.user_service.get_or_create_user(UserCreate(
+        external_id=settings.DEFAULT_USER_ID, name=settings.DEFAULT_USER_NAME, email=settings.DEFAULT_USER_EMAIL,
+    ))
+    await app.plan_service.plan_repo.update_plan(user.id, created["id"], PlanUpdate(title=marker))
+
+    with pytest.raises(ToolError, match=code):
+        await bounded(execute_tool(client, "delete_plan", {"plan_id": created["id"]}))
+
+    assert (await bounded(http.get(f"/api/v1/plans/{created['id']}"))).status_code == 200
 
 
 async def test_scope_and_auth_prevent_dispatch(policy_app, plan_runtime, monkeypatch):
@@ -181,7 +214,7 @@ async def test_registration_validated_when_planning_disabled(plan_runtime, monke
         await build_runtime()
 
 
-@pytest.mark.parametrize("path", ["mcp_transition", "rest_transition", "rest_delete"])
+@pytest.mark.parametrize("path", ["mcp_transition", "rest_transition", "rest_delete", "mcp_delete"])
 async def test_task_success_exposes_secondary_rejection_on_wire(policy_app, path):
     app, client, http = policy_app
     pid = (await project(client))["id"]
@@ -189,7 +222,7 @@ async def test_task_success_exposes_secondary_rejection_on_wire(policy_app, path
     target = await bounded(execute_tool(client, "create_task", {"plan_id": plan["id"], "title": "Target"}))
     blocker = await bounded(execute_tool(client, "create_task", {"plan_id": plan["id"], "title": "Blocker"}))
     doing = await bounded(execute_tool(client, "transition_task", {"task_id": target["id"], "state": "doing", "version": target["version"]}))
-    if path == "rest_delete":
+    if path in ("rest_delete", "mcp_delete"):
         done = await bounded(execute_tool(client, "transition_task", {"task_id": target["id"], "state": "done", "version": doing["version"]}))
         assert done["state"] == "done"
     else:
@@ -207,12 +240,15 @@ async def test_task_success_exposes_secondary_rejection_on_wire(policy_app, path
         response = await bounded(http.post(f"/api/v1/tasks/{target['id']}/transition", json={"state": "done", "version": doing["version"]}))
         assert response.status_code == 200
         payload = response.json()
-    else:
+    elif path == "rest_delete":
         response = await bounded(http.delete(f"/api/v1/tasks/{blocker['id']}"))
         assert response.status_code == 200
         payload = response.json()
         assert payload["success"]
+    else:
+        payload = await bounded(execute_tool(client, "delete_task", {"task_id": blocker["id"]}))
+        assert payload["success"]
     assert payload["plugin_warnings"][0]["code"] == "plan_auto_completion_rejected"
-    if path != "rest_delete":
+    if path not in ("rest_delete", "mcp_delete"):
         assert payload["state"] == "done" and payload["version"] == doing["version"] + 1
     assert (await bounded(http.get(f"/api/v1/plans/{plan['id']}"))).json()["status"] == "active"

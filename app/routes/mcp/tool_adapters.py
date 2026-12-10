@@ -2071,6 +2071,18 @@ class PlanToolAdapters:
             return None
         return PlanWriteResponse(**result.plan.model_dump(), plugin_warnings=result.plugin_warnings)
 
+    async def delete_plan(self, plan_id: int, ctx: Context):
+        user = await get_user_from_auth(ctx)
+        try:
+            result = await self.plan_service.delete_plan(user_id=user.id, plan_id=plan_id)
+        except PlanPluginRejectedError as exc:
+            raise ToolError(f"PLAN_PLUGIN_REJECTED: {exc}") from None
+        except PlanPluginUnavailableError as exc:
+            raise ToolError(f"PLAN_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
+
     async def get_plan(self, plan_id: int, ctx: Context):
         user = await get_user_from_auth(ctx)
         return await self.plan_service.get_plan(user_id=user.id, plan_id=plan_id)
@@ -2098,6 +2110,7 @@ def create_plan_adapters(plan_service, user_service) -> dict[str, Any]:
     return {
         "create_plan": adapters.create_plan,
         "update_plan": adapters.update_plan,
+        "delete_plan": adapters.delete_plan,
         "get_plan": adapters.get_plan,
         "list_plans": adapters.list_plans,
     }
@@ -2219,6 +2232,18 @@ class TaskToolAdapters:
         return TaskWriteResponse(
             **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
         )
+
+    async def delete_task(self, task_id: int, ctx: Context):
+        user = await get_user_from_auth(ctx)
+        try:
+            result = await self.task_service.delete_task(user_id=user.id, task_id=task_id)
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
     async def get_task(self, task_id: int, ctx: Context):
         user = await get_user_from_auth(ctx)
@@ -2435,6 +2460,7 @@ def create_task_adapters(task_service, user_service) -> dict[str, Any]:
     return {
         "create_task": adapters.create_task,
         "update_task": adapters.update_task,
+        "delete_task": adapters.delete_task,
         "get_task": adapters.get_task,
         "query_tasks": adapters.query_tasks,
         "claim_task": adapters.claim_task,
