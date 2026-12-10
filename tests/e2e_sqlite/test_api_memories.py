@@ -395,6 +395,13 @@ class TestMemoryAPILinks:
     """Test /api/v1/memories/{id}/links endpoints."""
 
     @pytest.mark.asyncio
+    async def test_get_memory_links_invalid_limit(self, http_client):
+        """GET /api/v1/memories/{id}/links returns 400 for invalid limit."""
+        response = await http_client.get("/api/v1/memories/1/links?limit=not-an-int")
+        assert response.status_code == 400
+        assert "Invalid value for 'limit'" in response.json()["error"]
+
+    @pytest.mark.asyncio
     async def test_link_memories(self, http_client):
         """POST /api/v1/memories/{id}/links creates links."""
         # Create two memories with very different content to avoid auto-linking
