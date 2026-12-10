@@ -959,8 +959,8 @@ Deleting a task cascades at the database, in both dependency directions:
 | Delete a task | `task_dependencies` rows cascade in both directions | yes for the deleted task only |
 | Delete a plan | all of its tasks cascade away | no |
 
-Those indirect changes do not invoke the plugin. Task deletion surfaces on REST only; there is
-no MCP tool for it, so no CLI path either.
+Those indirect changes do not invoke the plugin. Task deletion is available on REST, through the
+`delete_task` MCP tool, and through the CLI.
 
 ## Memory Configuration
 
@@ -1889,7 +1889,7 @@ warning field. REST rejection is 400, unavailability 503 and an incompatible
 post-handler-await state change 409. MCP errors use `PLAN_PLUGIN_REJECTED`,
 `PLAN_PLUGIN_UNAVAILABLE` and `PLAN_PLUGIN_STATE_CHANGED`; both CLI modes expose
 the same policy result. Existing validation, missing, conflict and transition
-statuses are retained. Deleting plans/tasks remains REST-only.
+statuses are retained. Plans and tasks can be deleted through REST, MCP and the CLI.
 
 Deleting a plan cascades its tasks, criteria and dependency edges in the database,
 without per-task callbacks. Project/user deletion can cascade plans without Plan

@@ -1699,6 +1699,26 @@ execute_forgetful_tool(
 )
 ```
 
+### `delete_plan`
+
+Permanently delete a plan. The database also deletes all of its tasks, their criteria and their
+dependency edges. No task delete hooks run for those tasks. To keep a record, set the plan
+`status` to `archived` with `update_plan` instead.
+
+**Parameters:**
+- `plan_id` (required): Plan ID
+
+**Returns:**
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Plan Plugin is
+  configured. `{"success": false}` when the plan does not exist or is not visible to the caller.
+  A before-save rejection raises `PLAN_PLUGIN_REJECTED`; an unavailable handler raises
+  `PLAN_PLUGIN_UNAVAILABLE`.
+
+**Example:**
+```python
+execute_forgetful_tool("delete_plan", {"plan_id": 5})
+```
+
 ### `get_plan`
 
 Retrieve complete plan details by ID.
@@ -1872,6 +1892,29 @@ execute_forgetful_tool(
         "description": "Create /auth/token endpoint - now critical path for launch"
     }
 )
+```
+
+### `delete_task`
+
+Permanently delete a task. The database also deletes its criteria and its dependency edges in
+both directions, so tasks that depended on it become unblocked. If the remaining tasks are all
+done or cancelled, with at least one done, the parent plan can complete automatically. To keep
+a record, transition the task to `cancelled` with `transition_task` instead.
+
+**Parameters:**
+- `task_id` (required): Task ID
+
+**Returns:**
+- `{"success": true}`, with `plugin_warnings` only when nonempty. Warnings come from a Task
+  Plugin, or from a Plan Plugin as `plan_auto_completion_rejected` /
+  `plan_auto_completion_unavailable` when the delete lets the parent plan complete.
+  `{"success": false}` when the task does not exist or is not visible to the caller.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
+
+**Example:**
+```python
+execute_forgetful_tool("delete_task", {"task_id": 25})
 ```
 
 ### `get_task`
@@ -2544,5 +2587,6 @@ A successful task transition may include `plan_auto_completion_rejected` or
 complete its parent plan. Do not repeat the task mutation merely to retry parent
 policy. Unrelated errors and request cancellation can still occur after commit;
 read current state first. `automatic` is administrator context only, never a tool
-argument. No `delete_plan` or `delete_task` MCP tool is introduced; those remain
-REST operations. See [Plan Plugin configuration](configuration.md#plan-plugin).
+argument. `delete_plan` follows the same flat warning and `PLAN_PLUGIN_*` error
+contracts; a successful `delete_task` can carry the same automatic-completion
+warnings. See [Plan Plugin configuration](configuration.md#plan-plugin).

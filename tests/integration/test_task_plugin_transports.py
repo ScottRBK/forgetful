@@ -135,6 +135,32 @@ async def test_mcp_without_plugin_has_no_warnings(task_plugin_app):
     assert "plugin_warnings" not in created
 
 
+async def test_mcp_delete_warning_and_rejection(task_plugin_app):
+    client, http = task_plugin_app
+    plan_id = await _active_plan(http)
+    warned = await execute(client, "create_task", body(plan_id, title="delete-warn task"))
+    blocked = await execute(client, "create_task", body(plan_id, title="delete-blocked task"))
+
+    deleted = await execute(client, "delete_task", {"task_id": warned["id"]})
+    with pytest.raises(ToolError, match="WRITE_PLUGIN_REJECTED: Blocked by policy"):
+        await execute(client, "delete_task", {"task_id": blocked["id"]})
+
+    assert deleted["success"] is True
+    assert deleted["plugin_warnings"][0]["message"] == "Check the source."
+    assert (await http.get(f"/api/v1/tasks/{blocked['id']}")).status_code == 200
+
+
+async def test_mcp_delete_unavailable_is_a_tool_error(task_plugin_app):
+    client, http = task_plugin_app
+    plan_id = await _active_plan(http)
+    created = await execute(client, "create_task", body(plan_id, title="delete-error task"))
+
+    with pytest.raises(ToolError, match="WRITE_PLUGIN_UNAVAILABLE"):
+        await execute(client, "delete_task", {"task_id": created["id"]})
+
+    assert (await http.get(f"/api/v1/tasks/{created['id']}")).status_code == 200
+
+
 # --- REST -------------------------------------------------------------------
 
 
@@ -155,7 +181,6 @@ async def test_rest_rejection_is_400(task_plugin_app):
 
 
 async def test_rest_delete_warning_and_rejection(task_plugin_app):
-    """Deletion is REST-only: there is no MCP tool and therefore no CLI path."""
     _, http = task_plugin_app
     plan_id = await _active_plan(http)
     created = await http.post("/api/v1/tasks", json=body(plan_id, title="delete-warn task"))

@@ -1930,6 +1930,27 @@ def register_plan_tools_metadata(
             "tags": ["plan", "update", "patch"],
         },
         {
+            "name": "delete_plan",
+            "mutates": True,
+            "description": (
+                "Permanently delete a plan with all its tasks, criteria and dependencies. "
+                "No task delete hooks run for those tasks. To keep a record, set status to "
+                "archived instead"
+            ),
+            "parameters": [
+                {"name": "plan_id", "type": "int", "description": "ID of the plan to delete", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings; "
+                "direct policy errors use PLAN_PLUGIN_* codes"
+            ),
+            "examples": [
+                'execute_forgetful_tool("delete_plan", {"plan_id": 1})',
+            ],
+            "tags": ["plan", "delete", "remove"],
+        },
+        {
             "name": "get_plan",
             "description": "Retrieve complete plan details by ID",
             "parameters": [
@@ -2057,6 +2078,27 @@ def register_task_tools_metadata(
                 'execute_forgetful_tool("update_task", {"task_id": 1, "priority": "P0"})',
             ],
             "tags": ["task", "update", "patch"],
+        },
+        {
+            "name": "delete_task",
+            "mutates": True,
+            "description": (
+                "Permanently delete a task with its criteria and dependency edges. Tasks that "
+                "depended on it are unblocked. To keep a record, transition it to cancelled instead"
+            ),
+            "parameters": [
+                {"name": "task_id", "type": "int", "description": "ID of the task to delete", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings; "
+                "plan_auto_completion_* warns of secondary parent failure after the delete. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
+            "examples": [
+                'execute_forgetful_tool("delete_task", {"task_id": 1})',
+            ],
+            "tags": ["task", "delete", "remove"],
         },
         {
             "name": "get_task",
