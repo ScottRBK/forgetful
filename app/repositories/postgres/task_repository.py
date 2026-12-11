@@ -37,6 +37,36 @@ class PostgresTaskRepository:
         self.db_adapter = db_adapter
         logger.info("Task repository initialized")
 
+    @staticmethod
+    def _dependency_ids_from_edges(depends_on: list) -> list[int]:
+        """Match Task.dependency_ids ordering (dependency row insertion order)."""
+        return [edge.depends_on_task_id for edge in sorted(depends_on, key=lambda edge: edge.id)]
+
+    async def _dependency_ids_by_task_id(
+        self,
+        session,
+        user_id: UUID,
+        task_ids: list[int],
+    ) -> dict[int, list[int]]:
+        if not task_ids:
+            return {}
+        stmt = (
+            select(
+                TaskDependenciesTable.task_id,
+                TaskDependenciesTable.depends_on_task_id,
+            )
+            .where(
+                TaskDependenciesTable.user_id == user_id,
+                TaskDependenciesTable.task_id.in_(task_ids),
+            )
+            .order_by(TaskDependenciesTable.task_id, TaskDependenciesTable.id)
+        )
+        result = await session.execute(stmt)
+        mapping: dict[int, list[int]] = {task_id: [] for task_id in task_ids}
+        for task_id, depends_on_task_id in result.all():
+            mapping[task_id].append(depends_on_task_id)
+        return mapping
+
     # ---- Task CRUD ----
 
     async def create_task(self, user_id: UUID, task_data: TaskCreate) -> Task:
@@ -98,7 +128,7 @@ class PostgresTaskRepository:
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
-                dep_ids = [d.depends_on_task_id for d in t.depends_on]
+                dep_ids = self._dependency_ids_from_edges(t.depends_on)
                 blocked = False
                 if dep_ids:
                     for dep_id in dep_ids:
@@ -123,6 +153,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -213,7 +244,15 @@ class PostgresTaskRepository:
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            return [TaskSummary.model_validate(row) for row in result.mappings().all()], total or 0
+            rows = result.mappings().all()
+            task_ids = [row["id"] for row in rows]
+            deps_by_task = await self._dependency_ids_by_task_id(session, user_id, task_ids)
+            summaries = []
+            for row in rows:
+                payload = dict(row)
+                payload["dependency_ids"] = deps_by_task.get(row["id"], [])
+                summaries.append(TaskSummary.model_validate(payload))
+            return summaries, total or 0
 
     async def list_tasks_for_user(
         self,
@@ -242,7 +281,7 @@ class PostgresTaskRepository:
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
-                dep_ids = [d.depends_on_task_id for d in t.depends_on]
+                dep_ids = self._dependency_ids_from_edges(t.depends_on)
                 blocked = False
                 if dep_ids:
                     for dep_id in dep_ids:
@@ -267,6 +306,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
