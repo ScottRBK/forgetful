@@ -615,3 +615,52 @@ async def test_user_isolation(test_task_service):
     # user2 list for the same plan_id returns empty
     user2_tasks = await task_service.list_tasks(user_id=user2, plan_id=plan.id)
     assert len(user2_tasks) == 0
+
+
+@pytest.mark.asyncio
+async def test_task_summary_dependency_ids_across_list_paths(test_task_service):
+    """list_tasks, list_tasks_page, and list_tasks_for_user return dependency_ids matching get_task."""
+    task_service, plan_service = test_task_service
+    user_id = uuid4()
+
+    plan_a = await _create_active_plan(plan_service, user_id)
+    plan_b = await _create_active_plan(plan_service, user_id)
+
+    t1 = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Prereq 1", plan_id=plan_a.id),
+    )).task
+    t2 = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Prereq 2", plan_id=plan_a.id),
+    )).task
+    other_plan_task = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Other plan prereq", plan_id=plan_b.id),
+    )).task
+    # Add in non-monotonic order (t2 before t1) to verify order preservation
+    dependent = (await task_service.create_task(
+        user_id=user_id,
+        task_data=TaskCreate(title="Dependent", plan_id=plan_a.id, dependency_ids=[t2.id, t1.id]),
+    )).task
+    # Cross-plan dependency directly in repo (same DB shape as legacy/manual edge)
+    await task_service.task_repo.add_dependency(
+        user_id=user_id, task_id=dependent.id, depends_on_task_id=other_plan_task.id,
+    )
+
+    detail_t1 = await task_service.get_task(user_id=user_id, task_id=t1.id)
+    detail_dep = await task_service.get_task(user_id=user_id, task_id=dependent.id)
+    assert detail_t1.dependency_ids == []
+    assert detail_dep.dependency_ids == sorted([t2.id, t1.id, other_plan_task.id])
+
+    unpaged = {t.id: t for t in await task_service.list_tasks(user_id=user_id, plan_id=plan_a.id)}
+    page_items, total = await task_service.list_tasks_page(
+        user_id=user_id, plan_id=plan_a.id, limit=2, offset=1,
+    )
+    assert total == 3
+    paged = {t.id: t for t in page_items}
+    for_user = {t.id: t for t in await task_service.list_tasks_for_user(user_id=user_id, plan_ids=[plan_a.id])}
+
+    assert unpaged[t1.id].dependency_ids == []
+    assert unpaged[dependent.id].dependency_ids == detail_dep.dependency_ids
+    assert paged[dependent.id].dependency_ids == detail_dep.dependency_ids
+    assert for_user[t1.id].dependency_ids == []
+    assert for_user[dependent.id].dependency_ids == detail_dep.dependency_ids
+
