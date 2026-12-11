@@ -2123,7 +2123,7 @@ def register_task_tools_metadata(
                 {"name": "priority", "type": "Optional[str]", "description": "Filter by priority (P0, P1, P2, P3)", "required": False, "default": None, "example": "P1"},
                 {"name": "assigned_agent", "type": "Optional[str]", "description": "Filter by assigned agent", "required": False, "default": None, "example": "agent-123"},
             ],
-            "returns": "Dictionary with tasks list and total_count",
+            "returns": "Dictionary with tasks list (task summaries including dependency_ids) and total_count",
             "examples": [
                 'execute_forgetful_tool("query_tasks", {"plan_id": 1})',
                 'execute_forgetful_tool("query_tasks", {"plan_id": 1, "state": "todo", "priority": "P0"})',

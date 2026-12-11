@@ -1943,6 +1943,7 @@ Query tasks for a plan. The `plan_id` query parameter is required.
       "criteria_met": 0,
       "criteria_total": 2,
       "blocked": false,
+      "dependency_ids": [],
       "created_at": "2024-12-05T10:00:00Z",
       "updated_at": "2024-12-05T10:00:00Z"
     }
