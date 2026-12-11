@@ -124,6 +124,7 @@ class SqliteTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -214,7 +215,31 @@ class SqliteTaskRepository:
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            return [TaskSummary.model_validate(row) for row in result.mappings().all()], total or 0
+            rows = result.mappings().all()
+            if not rows:
+                return [], total or 0
+
+            task_ids = [row["id"] for row in rows]
+            dep_stmt = (
+                select(
+                    TaskDependenciesTable.task_id,
+                    TaskDependenciesTable.depends_on_task_id,
+                )
+                .where(TaskDependenciesTable.task_id.in_(task_ids))
+                .order_by(TaskDependenciesTable.depends_on_task_id.asc())
+            )
+            dep_result = await session.execute(dep_stmt)
+            deps_by_task: dict[int, list[int]] = {}
+            for task_id, dep_id in dep_result.all():
+                deps_by_task.setdefault(task_id, []).append(dep_id)
+
+            return [
+                TaskSummary.model_validate({
+                    **row,
+                    "dependency_ids": deps_by_task.get(row["id"], []),
+                })
+                for row in rows
+            ], total or 0
 
     async def list_tasks_for_user(
         self,
@@ -268,6 +293,7 @@ class SqliteTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -495,6 +521,7 @@ class SqliteTaskRepository:
                     TaskDependenciesTable.user_id == str(user_id),
                     TaskDependenciesTable.task_id == task_id,
                 )
+                .order_by(TaskDependenciesTable.depends_on_task_id.asc())
             )
             result = await session.execute(stmt)
             return [row[0] for row in result.all()]
