@@ -431,6 +431,8 @@ class PaginationCases:
             assert selected["task_count"] == 2
         else:
             assert (selected["criteria_total"], selected["criteria_met"], selected["blocked"]) == (2, 1, True)
+            assert selected["dependency_ids"] == [created[1]["id"], created[2]["id"]]
+            assert next(row for row in actual[resource] if row["id"] == created[1]["id"])["dependency_ids"] == []
             async with environment.adapter.system_session() as session:
                 await session.execute(update(table).where(table.c.id == created[2]["id"]).values(state="done"))
             changed = await get_page(environment, resource, dict(params, limit=100))

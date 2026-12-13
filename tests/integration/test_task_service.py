@@ -615,3 +615,33 @@ async def test_user_isolation(test_task_service):
     # user2 list for the same plan_id returns empty
     user2_tasks = await task_service.list_tasks(user_id=user2, plan_id=plan.id)
     assert len(user2_tasks) == 0
+
+
+@pytest.mark.asyncio
+async def test_list_task_summaries_include_dependency_ids(test_task_service):
+    """Summaries carry dependency_ids; a task with no dependencies serialises as []."""
+    task_service, plan_service = test_task_service
+    user_id = uuid4()
+    plan = await _create_active_plan(plan_service, user_id)
+
+    prereq = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Prerequisite", plan_id=plan.id),
+    )).task
+    dependent = (await task_service.create_task(
+        user_id=user_id,
+        task_data=TaskCreate(title="Dependent", plan_id=plan.id, dependency_ids=[prereq.id]),
+    )).task
+
+    summaries = await task_service.list_tasks(user_id=user_id, plan_id=plan.id)
+    by_id = {s.id: s for s in summaries}
+    assert by_id[dependent.id].dependency_ids == [prereq.id]
+    assert by_id[prereq.id].dependency_ids == []
+    assert by_id[prereq.id].model_dump(mode="json")["dependency_ids"] == []
+
+    page, total = await task_service.list_tasks_page(
+        user_id=user_id, plan_id=plan.id, limit=100, offset=0,
+    )
+    assert total == 2
+    assert {s.id: s.dependency_ids for s in page} == {
+        prereq.id: [], dependent.id: [prereq.id],
+    }

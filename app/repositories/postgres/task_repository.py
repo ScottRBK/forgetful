@@ -94,23 +94,29 @@ class PostgresTaskRepository:
             result = await session.execute(stmt)
             tasks_orm = result.scalars().all()
 
+            # One batched lookup for every dependency target, not one per edge.
+            # Missing or inaccessible targets stay absent, so they still block.
+            dep_states: dict[int, str] = {}
+            all_dep_ids = {d.depends_on_task_id for t in tasks_orm for d in t.depends_on}
+            if all_dep_ids:
+                dep_stmt = select(TasksTable.id, TasksTable.state).where(
+                    TasksTable.user_id == user_id,
+                    TasksTable.id.in_(sorted(all_dep_ids)),
+                )
+                dep_result = await session.execute(dep_stmt)
+                dep_states = dict(dep_result.all())
+
             summaries = []
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
-                dep_ids = [d.depends_on_task_id for d in t.depends_on]
-                blocked = False
-                if dep_ids:
-                    for dep_id in dep_ids:
-                        dep_stmt = select(TasksTable.state).where(
-                            TasksTable.user_id == user_id,
-                            TasksTable.id == dep_id,
-                        )
-                        dep_result = await session.execute(dep_stmt)
-                        dep_state = dep_result.scalar_one_or_none()
-                        if dep_state != TaskState.DONE.value:
-                            blocked = True
-                            break
+                dep_ids = [
+                    d.depends_on_task_id
+                    for d in sorted(t.depends_on, key=lambda d: d.id)
+                ]
+                blocked = any(
+                    dep_states.get(dep_id) != TaskState.DONE.value for dep_id in dep_ids
+                )
 
                 summaries.append(TaskSummary(
                     id=t.id,
@@ -123,6 +129,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -213,7 +220,27 @@ class PostgresTaskRepository:
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            return [TaskSummary.model_validate(row) for row in result.mappings().all()], total or 0
+            summaries = [TaskSummary.model_validate(row) for row in result.mappings().all()]
+            if summaries:
+                # One batched lookup for the whole page, not one per row.
+                dep_stmt = (
+                    select(
+                        TaskDependenciesTable.task_id,
+                        TaskDependenciesTable.depends_on_task_id,
+                    )
+                    .where(
+                        TaskDependenciesTable.user_id == user_id,
+                        TaskDependenciesTable.task_id.in_([s.id for s in summaries]),
+                    )
+                    .order_by(TaskDependenciesTable.id.asc())
+                )
+                dep_result = await session.execute(dep_stmt)
+                deps_by_task: dict[int, list[int]] = {}
+                for task_id, depends_on_task_id in dep_result.all():
+                    deps_by_task.setdefault(task_id, []).append(depends_on_task_id)
+                for summary in summaries:
+                    summary.dependency_ids = deps_by_task.get(summary.id, [])
+            return summaries, total or 0
 
     async def list_tasks_for_user(
         self,
@@ -238,23 +265,29 @@ class PostgresTaskRepository:
             result = await session.execute(stmt)
             tasks_orm = result.scalars().all()
 
+            # One batched lookup for every dependency target, not one per edge.
+            # Missing or inaccessible targets stay absent, so they still block.
+            dep_states: dict[int, str] = {}
+            all_dep_ids = {d.depends_on_task_id for t in tasks_orm for d in t.depends_on}
+            if all_dep_ids:
+                dep_stmt = select(TasksTable.id, TasksTable.state).where(
+                    TasksTable.user_id == user_id,
+                    TasksTable.id.in_(sorted(all_dep_ids)),
+                )
+                dep_result = await session.execute(dep_stmt)
+                dep_states = dict(dep_result.all())
+
             summaries = []
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
-                dep_ids = [d.depends_on_task_id for d in t.depends_on]
-                blocked = False
-                if dep_ids:
-                    for dep_id in dep_ids:
-                        dep_stmt = select(TasksTable.state).where(
-                            TasksTable.user_id == user_id,
-                            TasksTable.id == dep_id,
-                        )
-                        dep_result = await session.execute(dep_stmt)
-                        dep_state = dep_result.scalar_one_or_none()
-                        if dep_state != TaskState.DONE.value:
-                            blocked = True
-                            break
+                dep_ids = [
+                    d.depends_on_task_id
+                    for d in sorted(t.depends_on, key=lambda d: d.id)
+                ]
+                blocked = any(
+                    dep_states.get(dep_id) != TaskState.DONE.value for dep_id in dep_ids
+                )
 
                 summaries.append(TaskSummary(
                     id=t.id,
@@ -267,6 +300,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
