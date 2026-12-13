@@ -1,8 +1,10 @@
 """E2E tests for the write capability published by GET /.well-known.
 
-The capability says whether a client should offer write controls. It is not an access
-control, so a request that ignores it is still served; the write plugin is what can
-reject one. These tests pin both halves over the SQLite stack.
+``rest_writes`` mirrors ``REST_WRITES_ENABLED`` on every request. While it is false, a
+REST write that ignores the advertisement is refused with 403 by the write gate before
+its handler runs; these tests pin both the advertised value and that refusal over the
+SQLite stack. The gate covers REST only: MCP on the same listener is exempt, so this
+flag is not a security boundary and does not make an instance read-only by itself.
 """
 import pytest
 
@@ -10,8 +12,8 @@ from app.config.settings import settings
 
 MEMORY = {
     "title": "Capability check",
-    "content": "Content written with the write capability advertised as off.",
-    "context": "The capability is advisory, not an access control",
+    "content": "Content of a REST write attempted while rest_writes is advertised as off.",
+    "context": "A REST write attempted while writes are advertised as off",
     "keywords": ["capability"],
     "tags": ["test"],
     "importance": 7,

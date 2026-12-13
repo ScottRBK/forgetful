@@ -11,20 +11,27 @@ from test_write_plugin_runtime import plugin_runtime as plugin_runtime
 
 from app.bootstrap import build_runtime, dispose_runtime
 from app.config.settings import settings
-from app.routes.api import capabilities, memories
+from app.routes.api import activity, capabilities, memories
 from app.routes.mcp import meta_tools
 
 
 @pytest.fixture
 async def plugin_app(plugin_runtime, request, monkeypatch):
-    if getattr(request, "param", True) is False:
+    param = getattr(request, "param", True)
+    if param is False:
         monkeypatch.setattr(settings, "MEMORY_WRITE_PLUGIN", "")
+    if isinstance(param, dict) and param.get("activity"):
+        # Activity wiring (the event bus and its subscribers) is decided when the
+        # runtime is built in the lifespan below, so enable it before connecting.
+        monkeypatch.setattr(settings, "ACTIVITY_ENABLED", True)
 
     @asynccontextmanager
     async def lifespan(app):
         runtime = await build_runtime()
         app.memory_service = runtime.services.memory
         app.user_service = runtime.services.user
+        app.activity_service = runtime.services.activity
+        app.event_bus = runtime.event_bus
         app.registry = runtime.registry
         app._instance_permitted_tools = runtime.permitted_tools
         app._instance_scopes = runtime.instance_scopes
@@ -39,6 +46,7 @@ async def plugin_app(plugin_runtime, request, monkeypatch):
     # Discovery is registered here so a test can compare what the instance advertises
     # with what the write boundary actually does.
     capabilities.register(app)
+    activity.register(app)
     async with Client(app) as client:
         async with AsyncClient(
             transport=ASGITransport(app=app.http_app(), raise_app_exceptions=False),
@@ -374,3 +382,65 @@ async def test_enabling_writes_leaves_the_plugin_as_the_boundary(plugin_app, mon
     assert accepted.status_code == 201, accepted.text[:300]
     assert rejected.status_code == 400
     assert rejected.json()["error"] == "Remove the blocked tag."
+
+
+async def test_refused_rest_write_does_not_consult_write_plugin(
+    plugin_app, plugin_runtime, monkeypatch,
+):
+    """The gate runs ahead of the plugin: a refused write records no plugin call.
+
+    The control write proves the recording plugin is actually consulted while the
+    gate is open, so the unchanged call lists after refusal are not a dead recorder.
+    The refused payload carries the plugin's blocked tag, so a gate that let the
+    request through would surface the plugin's 400 instead of the gate's 403.
+    """
+    import importlib
+
+    _, _, http = plugin_app
+    module = importlib.import_module(plugin_runtime)
+
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", True)
+    allowed = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+    assert allowed.status_code == 201, allowed.text[:300]
+    assert module.calls and module.after_calls
+    calls_before = list(module.calls)
+    after_calls_before = list(module.after_calls)
+
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", False)
+    refused = await http.post(
+        "/api/v1/memories", json=data(["blocked"]).model_dump(exclude_unset=True),
+    )
+
+    assert refused.status_code == 403, refused.text[:300]
+    assert refused.json() == {"error": "Writes are disabled on this instance"}
+    assert module.calls == calls_before
+    assert module.after_calls == after_calls_before
+
+
+@pytest.mark.parametrize("plugin_app", [{"activity": True}], indirect=True)
+async def test_refused_rest_write_records_no_activity(plugin_app, monkeypatch):
+    """With activity enabled, a refused write leaves no activity row behind.
+
+    The control write proves events are recorded while the gate is open, so the
+    unchanged total after refusal is not just activity being switched off.
+    """
+    app, _, http = plugin_app
+    assert app.event_bus is not None
+    params = {"entity_type": "memory", "action": "created"}
+
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", True)
+    created = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+    assert created.status_code == 201, created.text[:300]
+    await app.event_bus.wait_for_pending()
+    before = await http.get("/api/v1/activity", params=params)
+    assert before.status_code == 200, before.text[:300]
+    assert before.json()["total"] >= 1
+
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", False)
+    refused = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
+    assert refused.status_code == 403, refused.text[:300]
+    await app.event_bus.wait_for_pending()
+    after = await http.get("/api/v1/activity", params=params)
+
+    assert after.status_code == 200, after.text[:300]
+    assert after.json()["total"] == before.json()["total"]

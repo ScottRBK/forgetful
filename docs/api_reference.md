@@ -54,6 +54,7 @@ See [FastMCP Auth Documentation](https://fastmcp.wiki/en/servers/auth/authentica
 | 201 | Created |
 | 400 | Bad Request (validation error, including a non-integer path ID; `CyclicDependencyError`) |
 | 401 | Unauthorized (missing/invalid token) |
+| 403 | Forbidden (REST write refused while `REST_WRITES_ENABLED=false`: `{"error": "Writes are disabled on this instance"}`) |
 | 404 | Not Found (also returned when a referenced `project_id` does not exist or belongs to another user) |
 | 409 | Conflict (`ConflictError` -- version mismatch in optimistic concurrency) |
 | 422 | Unprocessable Entity (`InvalidStateTransitionError`, `DependencyNotMetError`) |

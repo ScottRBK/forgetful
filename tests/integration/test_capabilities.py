@@ -223,7 +223,7 @@ asyncio.run(run())
 
 
 @pytest.mark.parametrize("configured, advertised", [(None, True), ("false", False)])
-def test_rest_writes_capability_follows_the_environment(configured, advertised):
+def test_rest_writes_capability_follows_the_environment(configured, advertised, tmp_path):
     # Arrange: a separate process, so the value comes from the environment a server starts with.
     script = """
 import asyncio, json
@@ -242,10 +242,29 @@ asyncio.run(run())
     env = {key: value for key, value in os.environ.items() if key != "REST_WRITES_ENABLED"}
     if configured is not None:
         env["REST_WRITES_ENABLED"] = configured
+    # Settings also reads ".env", "docker/.env" and the user-config .env (derived
+    # from HOME/XDG_CONFIG_HOME, or APPDATA on Windows) as env_file sources, and any
+    # of those beats the declared default. Stripping the variable therefore does not
+    # make the unset case mean "default" while the subprocess runs in ROOT under the
+    # developer's home: a local .env with REST_WRITES_ENABLED=false would flip it.
+    # Run from an empty tmp cwd with an isolated home/config instead, with ROOT on
+    # PYTHONPATH so `import main` still resolves.
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / "xdg-config").mkdir()
+    env.update({
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(tmp_path / "xdg-config"),
+        "APPDATA": str(tmp_path / "appdata"),
+    })
+    env["PYTHONPATH"] = (
+        str(ROOT) if not env.get("PYTHONPATH")
+        else f"{ROOT}{os.pathsep}{env['PYTHONPATH']}"
+    )
 
     # Act
     result = subprocess.run(  # noqa: S603 - test-controlled arguments, no shell
-        [sys.executable, "-c", script], cwd=ROOT, env=env,
+        [sys.executable, "-c", script], cwd=tmp_path, env=env,
         capture_output=True, text=True, timeout=120, check=False,
     )
 

@@ -21,7 +21,12 @@ READ_POSTS = {
     "/api/v1/skills/{skill_id}/bundle/export",
 }
 
-WRITE_METHODS = {"POST", "PUT", "DELETE"}
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+# The MCP transport endpoint itself. It is deliberately exempt from the gate (see
+# app/routes/api/write_guard.py), so the walk must not demand a refusal from it.
+# Every other write route, under /api/ or not, must refuse while writes are off.
+EXEMPT_PATHS = {"/mcp"}
 
 
 def write_routes(routes):
@@ -29,7 +34,11 @@ def write_routes(routes):
     for route in routes:
         path = getattr(route, "path", "")
         methods = getattr(route, "methods", None) or set()
-        if not path.startswith("/api/") or path in READ_POSTS:
+        # No /api/ prefix skip: a mutating custom_route registered outside /api/
+        # has to refuse too. Today the only non-API routes in the table are the
+        # GET /health and GET /.well-known endpoints, which carry no write method,
+        # and the exempt MCP transport above.
+        if path in READ_POSTS or path in EXEMPT_PATHS:
             continue
         for method in methods & WRITE_METHODS:
             found.append((method, path))
