@@ -245,7 +245,11 @@ class SqliteTaskRepository:
                 TaskDependenciesTable.depends_on_task_id,
             )
             .where(TaskDependenciesTable.task_id.in_(task_ids))
-            .order_by(TaskDependenciesTable.depends_on_task_id.asc())
+            # Same column order as ix_task_deps_unique, so the index can supply the sort.
+            .order_by(
+                TaskDependenciesTable.task_id.asc(),
+                TaskDependenciesTable.depends_on_task_id.asc(),
+            )
         )
         deps_by_task: dict[int, list[int]] = {}
         for task_id, dep_id in (await session.execute(stmt)).all():
