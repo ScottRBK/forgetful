@@ -4,13 +4,17 @@ Covers REST GET /api/v1/tasks (paged), MCP query_tasks, and list_tasks_for_user,
 matching GET /api/v1/tasks/{task_id} and MCP get_task.
 """
 
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 from sqlalchemy import event
 
+from app.config.settings import settings
 from app.middleware.auth import get_user_from_auth
+from app.models.plan_models import PlanCreate, TaskCreate
+from app.models.project_models import ProjectCreate
+from app.models.user_models import UserCreate
 
 
 @dataclass
@@ -103,6 +107,45 @@ def capture_sql_statements(env: TaskSummaryEnvironment):
         yield statements
     finally:
         event.remove(engine, "before_cursor_execute", record)
+
+
+@asynccontextmanager
+async def separate_connection_store(env: TaskSummaryEnvironment, monkeypatch, tmp_path):
+    """Yield (user_id, plan_id, task_repo) where each session gets its own connection.
+
+    In-memory SQLite shares one connection, so SQLite runs use a file database here.
+    """
+    repo = env.app.task_service.task_repo
+    if "sqlite" not in type(repo).__module__:
+        user = await env.user()
+        project_id = await env.create_project("dep-ids-snapshot")
+        yield user.id, await env.create_active_plan(project_id, "Snapshot Plan"), repo
+        return
+
+    from app.repositories.sqlite.plan_repository import SqlitePlanRepository
+    from app.repositories.sqlite.project_repository import SqliteProjectRepository
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.task_repository import SqliteTaskRepository
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+
+    with monkeypatch.context() as config:
+        config.setattr(settings, "SQLITE_MEMORY", False)
+        config.setattr(settings, "SQLITE_PATH", str(tmp_path / "task-summary-snapshot.db"))
+        adapter = SqliteDatabaseAdapter()
+        await adapter.init_db()
+    try:
+        user = await SqliteUserRepository(adapter).create_user(UserCreate(
+            external_id="snapshot-owner", name="Snapshot owner", email="snapshot@example.test",
+        ))
+        project = await SqliteProjectRepository(adapter).create_project(user.id, ProjectCreate(
+            name="dep-ids-snapshot", description="Snapshot project", project_type="development",
+        ))
+        plan = await SqlitePlanRepository(adapter).create_plan(user.id, PlanCreate(
+            title="Snapshot Plan", project_id=project.id,
+        ))
+        yield user.id, plan.id, SqliteTaskRepository(adapter)
+    finally:
+        await adapter._engine.dispose()
 
 
 class TaskSummaryDependencyCases:
@@ -280,3 +323,34 @@ class TaskSummaryDependencyCases:
             and "LIMIT" not in sql.upper()
         ]
         assert len(dep_batch_selects) == 1, statements
+
+    async def test_page_reads_blocked_and_dependency_ids_from_one_snapshot(
+        self, task_summary_env, monkeypatch, tmp_path,
+    ):
+        """A dependency removed between the page and dependency reads cannot split a row."""
+        async with separate_connection_store(task_summary_env, monkeypatch, tmp_path) as store:
+            user_id, plan_id, repo = store
+            prereq = await repo.create_task(user_id, TaskCreate(title="Prereq", plan_id=plan_id))
+            dependent = await repo.create_task(
+                user_id, TaskCreate(title="Dependent", plan_id=plan_id),
+            )
+            await repo.add_dependency(user_id, dependent.id, prereq.id)
+
+            read_dependencies = repo._dependency_ids_by_task
+            removed = []
+
+            async def remove_between_reads(session, task_ids):
+                # The writer uses its own connection and commits before the batch read.
+                removed.append(await repo.remove_dependency(user_id, dependent.id, prereq.id))
+                return await read_dependencies(session, task_ids)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(repo, "_dependency_ids_by_task", remove_between_reads)
+                during, _ = await repo.list_tasks_page(user_id, plan_id, limit=10, offset=0)
+            after, _ = await repo.list_tasks_page(user_id, plan_id, limit=10, offset=0)
+
+        assert removed == [True]
+        row = next(t for t in during if t.id == dependent.id)
+        assert (row.blocked, row.dependency_ids) == (True, [prereq.id]), row
+        row = next(t for t in after if t.id == dependent.id)
+        assert (row.blocked, row.dependency_ids) == (False, []), row

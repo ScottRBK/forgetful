@@ -141,8 +141,13 @@ class SqliteTaskRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[TaskSummary], int]:
-        """Return a counted SQL page using only summary columns."""
-        async with self.db_adapter.session(user_id) as session:
+        """Return a counted SQL page using only summary columns.
+
+        The dependency IDs of the page's tasks are read in one batched query. The count,
+        the page and that batched read share one snapshot, so ``blocked`` and
+        ``dependency_ids`` always agree.
+        """
+        async with self.db_adapter.snapshot_session(user_id) as session:
             conditions = [TasksTable.user_id == str(user_id), TasksTable.plan_id == plan_id]
             if state:
                 conditions.append(TasksTable.state == state.value)
@@ -219,20 +224,9 @@ class SqliteTaskRepository:
             if not rows:
                 return [], total or 0
 
-            task_ids = [row["id"] for row in rows]
-            dep_stmt = (
-                select(
-                    TaskDependenciesTable.task_id,
-                    TaskDependenciesTable.depends_on_task_id,
-                )
-                .where(TaskDependenciesTable.task_id.in_(task_ids))
-                .order_by(TaskDependenciesTable.depends_on_task_id.asc())
+            deps_by_task = await self._dependency_ids_by_task(
+                session, [row["id"] for row in rows],
             )
-            dep_result = await session.execute(dep_stmt)
-            deps_by_task: dict[int, list[int]] = {}
-            for task_id, dep_id in dep_result.all():
-                deps_by_task.setdefault(task_id, []).append(dep_id)
-
             return [
                 TaskSummary.model_validate({
                     **row,
@@ -240,6 +234,23 @@ class SqliteTaskRepository:
                 })
                 for row in rows
             ], total or 0
+
+    async def _dependency_ids_by_task(
+        self, session, task_ids: list[int],
+    ) -> dict[int, list[int]]:
+        """Read the dependency IDs of many tasks in one query, each list ascending."""
+        stmt = (
+            select(
+                TaskDependenciesTable.task_id,
+                TaskDependenciesTable.depends_on_task_id,
+            )
+            .where(TaskDependenciesTable.task_id.in_(task_ids))
+            .order_by(TaskDependenciesTable.depends_on_task_id.asc())
+        )
+        deps_by_task: dict[int, list[int]] = {}
+        for task_id, dep_id in (await session.execute(stmt)).all():
+            deps_by_task.setdefault(task_id, []).append(dep_id)
+        return deps_by_task
 
     async def list_tasks_for_user(
         self,
