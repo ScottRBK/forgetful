@@ -1947,7 +1947,10 @@ Query tasks within a plan with optional filtering.
 - `assigned_agent` (optional): Filter by assigned agent
 
 **Returns:**
-- Dictionary with `tasks` (list of task summaries including `id`, `title`, `plan_id`, `state`, `priority`, `assigned_agent`, `version`, `criteria_met`, `criteria_total`, `blocked`, `dependency_ids`, `created_at`, `updated_at`) and `total_count`
+- Dictionary with `tasks` (list of task summaries including `id`, `title`, `plan_id`, `state`,
+  `priority`, `assigned_agent`, `version`, `criteria_met`, `criteria_total`, `blocked`,
+  `dependency_ids`, `created_at`, `updated_at`) and `total_count`
+- `dependency_ids` is sorted by ascending task ID. It is the same list that `get_task` returns.
 
 **Example:**
 ```python

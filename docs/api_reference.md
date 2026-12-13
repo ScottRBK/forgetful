@@ -1954,6 +1954,9 @@ Query tasks for a plan. The `plan_id` query parameter is required.
 }
 ```
 
+`dependency_ids` lists the tasks that each task depends on, sorted by ascending task ID. It is
+the same list that `GET /api/v1/tasks/{task_id}` returns.
+
 ### GET /api/v1/tasks/{task_id}
 
 Get a single task with its criteria and dependency IDs.
