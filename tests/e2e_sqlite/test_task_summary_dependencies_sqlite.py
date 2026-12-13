@@ -21,7 +21,7 @@ def reranker_adapter():
 
 @pytest.fixture
 def task_summary_env(http_client, mcp_client, sqlite_app):
-    return TaskSummaryEnvironment(http_client, mcp_client, sqlite_app, "SQLite")
+    return TaskSummaryEnvironment(http_client, mcp_client, sqlite_app)
 
 
 class TestSQLiteTaskSummaryDependencies(TaskSummaryDependencyCases):

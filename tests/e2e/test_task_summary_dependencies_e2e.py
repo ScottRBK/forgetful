@@ -23,7 +23,7 @@ def reranker_adapter():
 
 @pytest.fixture
 def task_summary_env(http_client, mcp_client, postgres_app):
-    return TaskSummaryEnvironment(http_client, mcp_client, postgres_app, "Postgres")
+    return TaskSummaryEnvironment(http_client, mcp_client, postgres_app)
 
 
 class TestPostgresTaskSummaryDependencies(TaskSummaryDependencyCases):

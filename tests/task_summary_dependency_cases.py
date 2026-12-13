@@ -4,17 +4,27 @@ Covers REST GET /api/v1/tasks (paged), MCP query_tasks, and list_tasks_for_user,
 matching GET /api/v1/tasks/{task_id} and MCP get_task.
 """
 
-from contextlib import asynccontextmanager, contextmanager
+import re
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from sqlalchemy import event
+from sqlalchemy import text
 
 from app.config.settings import settings
 from app.middleware.auth import get_user_from_auth
-from app.models.plan_models import PlanCreate, TaskCreate
+from app.models.plan_models import PlanCreate, TaskCreate, TaskState
 from app.models.project_models import ProjectCreate
 from app.models.user_models import UserCreate
+from tests.list_pagination_cases import capture_sql
+
+# The batched dependency read in list_tasks_page. Anchored at the start, so the page query's
+# correlated `blocked` subquery on task_dependencies never matches.
+DEPENDENCY_BATCH_SQL = re.compile(
+    r"\s*select\s+task_dependencies\.task_id\s*,\s*task_dependencies\.depends_on_task_id\s+"
+    r"from\s+task_dependencies\s+where\s+task_dependencies\.task_id\s+in\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -22,7 +32,6 @@ class TaskSummaryEnvironment:
     http_client: object
     mcp_client: object
     app: object
-    backend: str
 
     async def user(self):
         return await get_user_from_auth(SimpleNamespace(fastmcp=self.app))
@@ -94,19 +103,8 @@ class TaskSummaryEnvironment:
         return result.data
 
 
-@contextmanager
-def capture_sql_statements(env: TaskSummaryEnvironment):
-    statements: list[str] = []
-
-    def record(_connection, _cursor, statement, _parameters, _context, _many):
-        statements.append(statement)
-
-    engine = env.adapter._engine.sync_engine
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield statements
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
+def dependency_batch_queries(statements: list[dict]) -> list[dict]:
+    return [row for row in statements if DEPENDENCY_BATCH_SQL.match(row["sql"])]
 
 
 @asynccontextmanager
@@ -185,8 +183,6 @@ class TaskSummaryDependencyCases:
         rest_list = await env.list_tasks_rest(plan_id)
         rest_by_id = {row["id"]: row for row in rest_list["tasks"]}
         for tid, detail in rest_details.items():
-            assert "dependency_ids" in rest_by_id[tid]
-            assert rest_by_id[tid]["dependency_ids"] is not None
             assert rest_by_id[tid]["dependency_ids"] == detail["dependency_ids"]
         assert rest_by_id[t1["id"]]["dependency_ids"] == []
 
@@ -194,8 +190,6 @@ class TaskSummaryDependencyCases:
         mcp_list = await env.query_tasks_mcp(plan_id)
         mcp_by_id = {row["id"]: row for row in mcp_list["tasks"]}
         for tid, detail in mcp_details.items():
-            assert "dependency_ids" in mcp_by_id[tid]
-            assert mcp_by_id[tid]["dependency_ids"] is not None
             assert mcp_by_id[tid]["dependency_ids"] == detail["dependency_ids"]
         assert mcp_by_id[t1["id"]]["dependency_ids"] == []
 
@@ -223,6 +217,24 @@ class TaskSummaryDependencyCases:
         )
         assert updated_rest_row["dependency_ids"] == updated_detail["dependency_ids"]
         assert updated_mcp_row["dependency_ids"] == updated_detail["dependency_ids"]
+        assert updated_rest_row["blocked"] is True
+
+        # Completed dependencies stop blocking the task but stay in dependency_ids
+        async with env.adapter.system_session() as session:
+            await session.execute(
+                text("UPDATE tasks SET state = :state WHERE id IN (:first, :second)"),
+                {"state": TaskState.DONE.value, "first": t2["id"], "second": t3["id"]},
+            )
+        done_rest_row = next(
+            r for r in (await env.list_tasks_rest(plan_id))["tasks"] if r["id"] == dependent["id"]
+        )
+        done_mcp_row = next(
+            r for r in (await env.query_tasks_mcp(plan_id))["tasks"] if r["id"] == dependent["id"]
+        )
+        for row in (done_rest_row, done_mcp_row):
+            assert (row["blocked"], row["dependency_ids"]) == (
+                False, updated_detail["dependency_ids"],
+            ), row
 
     async def test_summary_includes_cross_plan_dependency_matching_detail(
         self, task_summary_env,
@@ -306,23 +318,19 @@ class TaskSummaryDependencyCases:
         assert [row["id"] for row in page3["tasks"]] == [t5["id"]]
         assert page3["tasks"][0]["dependency_ids"] == []
 
-        # Empty page beyond end
-        empty_page = await env.list_tasks_rest(plan_id, limit=2, offset=10)
+        # Empty page beyond the end: no task IDs, so no dependency batch query
+        with capture_sql(env) as statements:
+            empty_page = await env.list_tasks_rest(plan_id, limit=2, offset=10)
         assert empty_page["tasks"] == []
         assert empty_page["total"] == 5
+        assert any("from tasks" in row["sql"].lower() for row in statements), statements
+        assert dependency_batch_queries(statements) == [], statements
 
-        # No N+1 queries: fetching all 5 tasks in one page runs at most 1 dependency batch query
-        # (user lookup if uncached + count + page select + 1 batch deps select).
-        with capture_sql_statements(env) as statements:
+        # No N+1 queries: one page of all 5 tasks runs exactly one dependency batch query
+        with capture_sql(env) as statements:
             all_page = await env.list_tasks_rest(plan_id, limit=10, offset=0)
         assert len(all_page["tasks"]) == 5
-        dep_batch_selects = [
-            sql for sql in statements
-            if sql.lstrip().upper().startswith("SELECT")
-            and "FROM task_dependencies" in sql
-            and "LIMIT" not in sql.upper()
-        ]
-        assert len(dep_batch_selects) == 1, statements
+        assert len(dependency_batch_queries(statements)) == 1, statements
 
     async def test_page_reads_blocked_and_dependency_ids_from_one_snapshot(
         self, task_summary_env, monkeypatch, tmp_path,

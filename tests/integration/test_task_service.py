@@ -635,7 +635,7 @@ async def test_task_summary_dependency_ids_across_list_paths(test_task_service):
     other_plan_task = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="Other plan prereq", plan_id=plan_b.id),
     )).task
-    # Add in non-monotonic order (t2 before t1) to verify order preservation
+    # Add in non-monotonic order (t2 before t1) to check the lists come back ascending
     dependent = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Dependent", plan_id=plan_a.id, dependency_ids=[t2.id, t1.id]),
@@ -663,4 +663,3 @@ async def test_task_summary_dependency_ids_across_list_paths(test_task_service):
     assert paged[dependent.id].dependency_ids == detail_dep.dependency_ids
     assert for_user[t1.id].dependency_ids == []
     assert for_user[dependent.id].dependency_ids == detail_dep.dependency_ids
-
