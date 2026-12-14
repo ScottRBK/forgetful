@@ -1104,6 +1104,7 @@ class TasksTable(Base):
         foreign_keys="TaskDependenciesTable.task_id",
         back_populates="task",
         cascade="all, delete-orphan",
+        order_by="TaskDependenciesTable.depends_on_task_id",
     )
 
     __table_args__ = (

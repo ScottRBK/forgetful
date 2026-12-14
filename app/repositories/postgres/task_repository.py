@@ -123,6 +123,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -139,8 +140,13 @@ class PostgresTaskRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[TaskSummary], int]:
-        """Return a counted SQL page using only summary columns."""
-        async with self.db_adapter.session(user_id) as session:
+        """Return a counted SQL page using only summary columns.
+
+        The dependency IDs of the page's tasks are read in one batched query. The count,
+        the page and that batched read share one snapshot, so ``blocked`` and
+        ``dependency_ids`` always agree.
+        """
+        async with self.db_adapter.snapshot_session(user_id) as session:
             conditions = [TasksTable.user_id == user_id, TasksTable.plan_id == plan_id]
             if state:
                 conditions.append(TasksTable.state == state.value)
@@ -213,7 +219,41 @@ class PostgresTaskRepository:
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            return [TaskSummary.model_validate(row) for row in result.mappings().all()], total or 0
+            rows = result.mappings().all()
+            if not rows:
+                return [], total or 0
+
+            deps_by_task = await self._dependency_ids_by_task(
+                session, [row["id"] for row in rows],
+            )
+            return [
+                TaskSummary.model_validate({
+                    **row,
+                    "dependency_ids": deps_by_task.get(row["id"], []),
+                })
+                for row in rows
+            ], total or 0
+
+    async def _dependency_ids_by_task(
+        self, session, task_ids: list[int],
+    ) -> dict[int, list[int]]:
+        """Read the dependency IDs of many tasks in one query, each list ascending."""
+        stmt = (
+            select(
+                TaskDependenciesTable.task_id,
+                TaskDependenciesTable.depends_on_task_id,
+            )
+            .where(TaskDependenciesTable.task_id.in_(task_ids))
+            # Same column order as ix_task_deps_unique, so the index can supply the sort.
+            .order_by(
+                TaskDependenciesTable.task_id.asc(),
+                TaskDependenciesTable.depends_on_task_id.asc(),
+            )
+        )
+        deps_by_task: dict[int, list[int]] = {}
+        for task_id, dep_id in (await session.execute(stmt)).all():
+            deps_by_task.setdefault(task_id, []).append(dep_id)
+        return deps_by_task
 
     async def list_tasks_for_user(
         self,
@@ -267,6 +307,7 @@ class PostgresTaskRepository:
                     criteria_met=criteria_met,
                     criteria_total=criteria_total,
                     blocked=blocked,
+                    dependency_ids=dep_ids,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ))
@@ -492,6 +533,7 @@ class PostgresTaskRepository:
                     TaskDependenciesTable.user_id == user_id,
                     TaskDependenciesTable.task_id == task_id,
                 )
+                .order_by(TaskDependenciesTable.depends_on_task_id.asc())
             )
             result = await session.execute(stmt)
             return [row[0] for row in result.all()]

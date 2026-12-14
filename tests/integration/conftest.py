@@ -1951,6 +1951,7 @@ class InMemoryTaskRepository(TaskRepository):
                     criteria_met=sum(1 for c in criteria if c.met),
                     criteria_total=len(criteria),
                     blocked=dep_tasks_not_done,
+                    dependency_ids=deps,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ),
@@ -2002,6 +2003,7 @@ class InMemoryTaskRepository(TaskRepository):
                     criteria_met=sum(1 for c in criteria if c.met),
                     criteria_total=len(criteria),
                     blocked=dep_tasks_not_done,
+                    dependency_ids=deps,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ),
@@ -2176,11 +2178,11 @@ class InMemoryTaskRepository(TaskRepository):
     async def get_dependencies(self, user_id: UUID, task_id: int) -> list[int]:
         """Get IDs of tasks that this task depends on."""
         user_deps = self._dependencies.get(user_id, {})
-        return [
+        return sorted(
             dep.depends_on_task_id
             for dep in user_deps.values()
             if dep.task_id == task_id
-        ]
+        )
 
     async def get_dependents(self, user_id: UUID, task_id: int) -> list[int]:
         """Get IDs of tasks that depend on this task."""

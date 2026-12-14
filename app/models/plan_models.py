@@ -399,6 +399,7 @@ class TaskSummary(BaseModel):
     criteria_met: int = 0
     criteria_total: int = 0
     blocked: bool = False
+    dependency_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
