@@ -1054,7 +1054,17 @@ class InMemoryDocumentRepository(DocumentRepository):
 
     def __init__(self):
         self._documents: dict[UUID, dict[int, Document]] = {}
+        self._document_memory_links: dict[int, set[int]] = {}
+        self._memory_titles: dict[int, str] = {}
         self._next_id = 1
+
+    def set_memory_title(self, memory_id: int, title: str) -> None:
+        """Test helper: register a title for a memory_id (mimics a real Memory row)"""
+        self._memory_titles[memory_id] = title
+
+    def link_memory(self, document_id: int, memory_id: int) -> None:
+        """Test helper: record a document-memory link (mimics the association table)"""
+        self._document_memory_links.setdefault(document_id, set()).add(memory_id)
 
     async def create_document(
         self, user_id: UUID, document_data: DocumentCreate,
@@ -1150,8 +1160,24 @@ class InMemoryDocumentRepository(DocumentRepository):
         user_documents = self._documents.get(user_id, {})
         if document_id in user_documents:
             del user_documents[document_id]
+            self._document_memory_links.pop(document_id, None)
             return True
         return False
+
+    async def get_document_memories(
+        self, user_id: UUID, document_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all (memory_id, title) pairs linked to a specific document"""
+        document = await self.get_document_by_id(user_id, document_id)
+        if not document:
+            from app.exceptions import NotFoundError
+
+            raise NotFoundError(f"Document {document_id} not found")
+
+        memory_ids = self._document_memory_links.get(document_id, set())
+        return sorted(
+            (mid, self._memory_titles.get(mid, f"Memory {mid}")) for mid in memory_ids
+        )
 
 
 @pytest.fixture
@@ -1180,7 +1206,17 @@ class InMemoryFileRepository(FileRepository):
 
     def __init__(self):
         self._files: dict[UUID, dict[int, File]] = {}
+        self._file_memory_links: dict[int, set[int]] = {}
+        self._memory_titles: dict[int, str] = {}
         self._next_id = 1
+
+    def set_memory_title(self, memory_id: int, title: str) -> None:
+        """Test helper: register a title for a memory_id (mimics a real Memory row)"""
+        self._memory_titles[memory_id] = title
+
+    def link_memory(self, file_id: int, memory_id: int) -> None:
+        """Test helper: record a file-memory link (mimics the association table)"""
+        self._file_memory_links.setdefault(file_id, set()).add(memory_id)
 
     async def create_file(
         self, user_id: UUID, file_data: FileCreate,
@@ -1276,8 +1312,24 @@ class InMemoryFileRepository(FileRepository):
         user_files = self._files.get(user_id, {})
         if file_id in user_files:
             del user_files[file_id]
+            self._file_memory_links.pop(file_id, None)
             return True
         return False
+
+    async def get_file_memories(
+        self, user_id: UUID, file_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all (memory_id, title) pairs linked to a specific file"""
+        stored = await self.get_file_by_id(user_id, file_id)
+        if not stored:
+            from app.exceptions import NotFoundError
+
+            raise NotFoundError(f"File {file_id} not found")
+
+        memory_ids = self._file_memory_links.get(file_id, set())
+        return sorted(
+            (mid, self._memory_titles.get(mid, f"Memory {mid}")) for mid in memory_ids
+        )
 
 
 @pytest.fixture
