@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import TypeAdapter
 
 from app.config.logging_config import logging
+from app.models.plan_models import VALID_TASK_TRANSITIONS, TaskState
 from app.models.skill_bundle_models import SkillBundle, SkillBundleMember
 from app.models.tool_registry_models import ToolCategory, ToolParameter
 from app.routes.mcp.tool_adapters import (
@@ -24,6 +25,21 @@ from app.services.memory_service import MemoryService
 from app.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
+
+
+def task_transitions_text() -> str:
+    """List the allowed task state changes, read from VALID_TASK_TRANSITIONS.
+
+    The text is built from the table the service enforces, so the tool
+    metadata cannot drift away from it.
+    """
+    order = list(TaskState)
+    return "; ".join(
+        f"{state.value} -> "
+        + ", ".join(t.value for t in sorted(VALID_TASK_TRANSITIONS[state], key=order.index))
+        for state in order
+        if VALID_TASK_TRANSITIONS.get(state)
+    )
 
 
 def register_simplified_tool(
@@ -2172,7 +2188,13 @@ def register_task_tools_metadata(
         {
             "name": "transition_task",
             "mutates": True,
-            "description": "Transition task to a new state with optimistic concurrency control",
+            "description": (
+                "Transition task to a new state with optimistic concurrency control. "
+                f"Allowed transitions: {task_transitions_text()}. "
+                "doing is refused until every dependency of the task is done. "
+                "done is refused until every acceptance criterion is marked met "
+                "with verify_criterion; a task with no criteria can go to done."
+            ),
             "parameters": [
                 {"name": "task_id", "type": "int", "description": "Task ID: integer, integral float, or integer string per the MCP ID rule", "required": True, "example": 1},
                 {"name": "state", "type": "str", "description": "Allowed state: todo, doing, waiting, done, or cancelled", "required": True, "example": "done"},
@@ -2188,7 +2210,10 @@ def register_task_tools_metadata(
         {
             "name": "add_criterion",
             "mutates": True,
-            "description": "Add an acceptance criterion to a task",
+            "description": (
+                "Add an acceptance criterion to a task. transition_task refuses done "
+                "while any criterion is unmet."
+            ),
             "parameters": [
                 {"name": "task_id", "type": "int", "description": "ID of the task to add criterion to", "required": True, "example": 1},
                 {"name": "description", "type": "str", "description": "Criterion description", "required": True, "example": "Returns 200 on valid credentials"},
@@ -2206,7 +2231,10 @@ def register_task_tools_metadata(
         {
             "name": "verify_criterion",
             "mutates": True,
-            "description": "Mark an acceptance criterion as met or unmet",
+            "description": (
+                "Mark an acceptance criterion as met or unmet. Every criterion must be "
+                "met before transition_task can move the task to done."
+            ),
             "parameters": [
                 {"name": "criterion_id", "type": "int", "description": "ID of the criterion to verify", "required": True, "example": 1},
                 {"name": "met", "type": "bool", "description": "Whether the criterion has been met", "required": True, "example": True},
