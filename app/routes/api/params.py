@@ -1,4 +1,4 @@
-"""Integer parsing for REST query and path parameters.
+"""Integer and boolean parsing for REST query and path parameters.
 
 An invalid value raises ValueError with the same message for query and path parameters.
 Routes return that message as HTTP 400.
@@ -88,3 +88,25 @@ def parse_path_int(request: Request, name: str) -> int:
         ValueError: If value is not a valid integer
     """
     return _parse_int(name, request.path_params[name])
+
+
+def parse_bool_param(params: Mapping[str, Any], name: str, default: bool) -> bool:
+    """Parse a boolean query parameter; return default when it is absent.
+
+    Raises:
+        ValueError: If value is not a valid boolean
+    """
+    raw = params.get(name)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        normalized = raw.strip().lower()
+        if normalized in ("true", "1"):
+            return True
+        if normalized in ("false", "0"):
+            return False
+    raise ValueError(
+        f"Invalid value for '{name}': must be a boolean ('true' or 'false')",
+    )
