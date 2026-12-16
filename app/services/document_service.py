@@ -22,6 +22,7 @@ from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 from app.models.write_plugin_models import (
@@ -368,6 +369,17 @@ class DocumentService:
                 },
             )
         return items, total
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """Resolve document ids to titles, omitting ids the caller cannot read."""
+        return await self.document_repo.list_titles_by_ids(
+            user_id=user_id,
+            document_ids=document_ids,
+        )
 
     async def update_document(
         self,

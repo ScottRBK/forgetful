@@ -10,6 +10,7 @@ from app.models.file_models import (
     File,
     FileCreate,
     FileSummary,
+    FileTitleEntry,
     FileUpdate,
 )
 
@@ -88,6 +89,18 @@ class FileRepository(Protocol):
         offset: int,
     ) -> tuple[list[FileSummary], int]:
         """Return a bounded summary page and the full matching count."""
+        ...
+
+    async def list_titles_by_ids(
+        self,
+        user_id: UUID,
+        file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """Return id and title for the caller-owned files among these ids.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field. Ids that are missing or owned by another user are omitted.
+        """
         ...
 
     async def update_file(

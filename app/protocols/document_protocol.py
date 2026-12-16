@@ -10,6 +10,7 @@ from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 
@@ -88,6 +89,17 @@ class DocumentRepository(Protocol):
         offset: int,
     ) -> tuple[list[DocumentSummary], int]:
         """Return a bounded summary page and the full matching count."""
+        ...
+
+    async def list_titles_by_ids(
+        self,
+        user_id: UUID,
+        document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """Return id and title for the caller-owned documents among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
         ...
 
     async def update_document(

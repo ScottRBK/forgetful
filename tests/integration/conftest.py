@@ -15,12 +15,14 @@ from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
     CodeArtifactSummary,
+    CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
 from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 from app.models.entity_models import (
@@ -37,9 +39,15 @@ from app.models.file_models import (
     File,
     FileCreate,
     FileSummary,
+    FileTitleEntry,
     FileUpdate,
 )
-from app.models.memory_models import Memory, MemoryCreate, MemoryUpdate
+from app.models.memory_models import (
+    Memory,
+    MemoryCreate,
+    MemoryTitleEntry,
+    MemoryUpdate,
+)
 from app.models.plan_models import (
     Criterion,
     CriterionCreate,
@@ -55,6 +63,7 @@ from app.models.plan_models import (
     TaskPriority,
     TaskState,
     TaskSummary,
+    TaskTitleEntry,
     TaskUpdate,
 )
 from app.models.project_models import (
@@ -636,6 +645,20 @@ class InMemoryMemoryRepository(MemoryRepository):
                     links.append((source_id, target_id))
         return links
 
+    async def list_titles_by_ids(
+        self, user_id: UUID, memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not memory_ids:
+            return []
+        user_memories = self._memories.get(user_id, {})
+        by_id = {mid: mem.title for mid, mem in user_memories.items() if mid in set(memory_ids)}
+        return [
+            MemoryTitleEntry(id=memory_id, title=by_id[memory_id])
+            for memory_id in memory_ids
+            if memory_id in by_id
+        ]
+
     async def unlink_memories(
         self,
         user_id: UUID,
@@ -1002,6 +1025,20 @@ class InMemoryCodeArtifactRepository(CodeArtifactRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_titles_by_ids(
+        self, user_id: UUID, artifact_ids: list[int],
+    ) -> list[CodeArtifactTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not artifact_ids:
+            return []
+        user_artifacts = self._artifacts.get(user_id, {})
+        by_id = {aid: art.title for aid, art in user_artifacts.items() if aid in set(artifact_ids)}
+        return [
+            CodeArtifactTitleEntry(id=artifact_id, title=by_id[artifact_id])
+            for artifact_id in artifact_ids
+            if artifact_id in by_id
+        ]
+
     async def update_code_artifact(
         self, user_id: UUID, artifact_id: int, artifact_data: CodeArtifactUpdate,
     ) -> CodeArtifact:
@@ -1137,6 +1174,20 @@ class InMemoryDocumentRepository(DocumentRepository):
         rows = await self.list_documents(user_id=user_id, project_id=project_id, document_type=document_type, tags=tags)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_titles_by_ids(
+        self, user_id: UUID, document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not document_ids:
+            return []
+        user_documents = self._documents.get(user_id, {})
+        by_id = {did: doc.title for did, doc in user_documents.items() if did in set(document_ids)}
+        return [
+            DocumentTitleEntry(id=document_id, title=by_id[document_id])
+            for document_id in document_ids
+            if document_id in by_id
+        ]
 
     async def update_document(
         self, user_id: UUID, document_id: int, document_data: DocumentUpdate,
@@ -1288,6 +1339,24 @@ class InMemoryFileRepository(FileRepository):
         rows = await self.list_files(user_id=user_id, project_id=project_id, mime_type=mime_type, tags=tags)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_titles_by_ids(
+        self, user_id: UUID, file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field.
+        """
+        if not file_ids:
+            return []
+        user_files = self._files.get(user_id, {})
+        by_id = {fid: f.filename for fid, f in user_files.items() if fid in set(file_ids)}
+        return [
+            FileTitleEntry(id=file_id, title=by_id[file_id])
+            for file_id in file_ids
+            if file_id in by_id
+        ]
 
     async def update_file(
         self, user_id: UUID, file_id: int, file_data: FileUpdate,
@@ -2017,6 +2086,20 @@ class InMemoryTaskRepository(TaskRepository):
         rows = await self.list_tasks(user_id=user_id, plan_id=plan_id, state=state, priority=priority, assigned_agent=assigned_agent)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=False)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_titles_by_ids(
+        self, user_id: UUID, task_ids: list[int],
+    ) -> list[TaskTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not task_ids:
+            return []
+        user_tasks = self._tasks.get(user_id, {})
+        by_id = {tid: task.title for tid, task in user_tasks.items() if tid in set(task_ids)}
+        return [
+            TaskTitleEntry(id=task_id, title=by_id[task_id])
+            for task_id in task_ids
+            if task_id in by_id
+        ]
 
     async def list_tasks_for_user(
         self,

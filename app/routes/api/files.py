@@ -20,7 +20,7 @@ from app.models.file_models import (
     FileUpdate,
 )
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_path_int
 from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import FileDeleteResponse, FileWriteResponse
 from app.utils.validation_errors import validation_errors
@@ -81,6 +81,34 @@ def register(mcp: FastMCP):
             "total": total,
             "limit": limit,
             "offset": offset,
+        })
+
+    @mcp.custom_route("/api/v1/files/resolve", methods=["GET"])
+    async def resolve_files(request: Request) -> JSONResponse:
+        """Resolve file IDs to titles, where the entry's ``title`` is the file's ``filename``.
+
+        Files have no title field, so the filename is returned under the uniform
+        ``title`` key. Registered before /api/v1/files/{file_id} so the literal
+        path wins.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            file_ids = parse_int_list_param(request.query_params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if file_ids is None:
+            return JSONResponse({"error": "ids query param is required"}, status_code=400)
+
+        entries = await mcp.file_service.list_titles_by_ids(
+            user_id=user.id,
+            file_ids=file_ids,
+        )
+        return JSONResponse({
+            "files": [entry.model_dump(mode="json") for entry in entries],
         })
 
     @mcp.custom_route("/api/v1/files/{file_id}", methods=["GET"])

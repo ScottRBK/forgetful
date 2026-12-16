@@ -594,4 +594,7 @@ class MemoryLinkRequest(BaseModel):
         return v
 
 
-
+class MemoryTitleEntry(BaseModel):
+    """Minimal identity of a memory, for resolving references without a full read."""
+    id: int
+    title: str

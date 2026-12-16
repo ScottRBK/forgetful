@@ -13,7 +13,13 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import NotFoundError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
-from app.models.file_models import File, FileCreate, FileSummary, FileUpdate
+from app.models.file_models import (
+    File,
+    FileCreate,
+    FileSummary,
+    FileTitleEntry,
+    FileUpdate,
+)
 from app.models.write_plugin_models import (
     FileDeletedRequest,
     FileDeleteResult,
@@ -352,6 +358,21 @@ class FileService:
                 },
             )
         return items, total
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """Resolve file ids to titles, omitting ids the caller cannot read.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field.
+        """
+        return await self.file_repo.list_titles_by_ids(
+            user_id=user_id,
+            file_ids=file_ids,
+        )
 
     async def update_file(
         self,
