@@ -248,13 +248,18 @@ encode it as `%2B`, or send `Z`.
 
 Get a single memory by ID.
 
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `track_access` | boolean | `true` | Set to `false` or `0` to skip `memory.read` event emission and usage-counter updates for inspection/audit reads. Invalid values return HTTP 400. |
+
 **Response:** Memory object (see above)
 
 The object includes server-managed `access_count` (int, default 0) and `last_accessed_at`
 (ISO datetime or null). Callers cannot set them on POST/PUT; incrementing them does not change
 `updated_at`. On upstream, counters increment only when `memory.read` / `memory.queried` events fire
 (`get_memory` / `query_memory`), which requires `ACTIVITY_TRACK_READS=true` and a wired EventBus
-(default off → counters stay 0). REST listing does not increment them.
+(default off → counters stay 0). Pass `?track_access=false` to opt out on a single GET. REST listing does not increment them.
 
 ### POST /api/v1/memories
 
