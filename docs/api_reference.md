@@ -151,7 +151,8 @@ read-scoped tokens; the flag alone does not provide it.
 
 Enabling `rest_writes` does not bypass authentication (when configured) or write plugins, which
 still decide what any individual REST request may do. Token and instance scopes
-(`FORGETFUL_SCOPES` and `scope`/`scp` claims) limit MCP tools only; they do not restrict REST.
+(`FORGETFUL_SCOPES` and `scope`/`scp` claims) limit MCP tools and the REST session routes, which check
+  `read:sessions` and `write:sessions`; other REST routes do not check them.
 
 Discovery remains available when all optional features are disabled. Each request reads settings
 without a server-side response cache, database queries, model calls, or user creation. Clients own

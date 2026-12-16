@@ -1334,7 +1334,8 @@ ENFORCE_ENV_OVERWRITE=true
   server can still write through MCP. MCP tool calls and the CLI are exempt by design. Operators
   who want genuinely read-only access must configure authentication and issue read-scoped tokens.
   Enabling it does not bypass authentication (when configured) or write plugins. Token and
-  instance scopes limit MCP tools only; they do not restrict REST.
+    instance scopes limit MCP tools and the REST session routes, which check
+    `read:sessions` and `write:sessions`; other REST routes do not check them.
 - **Behavior**: Unlike `PLANNING_ENABLED`, `SKILLS_ENABLED`, `FILES_ENABLED` and
   `SESSIONS_ENABLED`, which `main.py` checks at startup to decide whether to register their
   routes at all, this flag never unregisters a route. The guarded routes stay registered and
