@@ -17,6 +17,7 @@ from app.models.plan_models import CriterionCreate, PlanCreate, TaskCreate
 from app.models.project_models import ProjectCreate
 from app.models.session_models import SessionAppend, SessionCreate
 from app.models.skill_models import SkillCreate
+from app.routes import ui as ui_routes
 
 CORE_MODELS: dict[str, type[BaseModel]] = {
     "memory": MemoryCreate,
@@ -87,6 +88,7 @@ def register(mcp: FastMCP):
                 "planning": settings.PLANNING_ENABLED,
                 "skills": settings.SKILLS_ENABLED,
                 "files": settings.FILES_ENABLED,
+                "ui": ui_routes.available(),
                 "activity_stream": settings.ACTIVITY_ENABLED,
                 # Whether REST writes are accepted on this instance. MCP and the CLI are
                 # exempt from this gate by design and keep writing regardless.
