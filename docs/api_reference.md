@@ -140,8 +140,11 @@ Each value maps directly to the settings singleton:
 
 `rest_writes` is on by default. While it is `false`, every write on the
 REST API is refused with HTTP 403 and `{"error": "Writes are disabled on this instance"}` before the
-request reaches a service, so no row is written, no write plugin runs and no activity event is
-recorded. Reads are unaffected.
+request reaches a service, so the refused request itself writes no row, runs no write plugin and
+records no activity event. Reads are unaffected, and they are not side-effect free: with
+`ACTIVITY_TRACK_READS` enabled, a search still records a queried activity event and a
+single-memory read records a read event. The flag prevents content mutation over REST; it is
+not a guarantee of an untouched database.
 
 The flag gates the REST routes only and is not a security boundary. `/mcp` is served on the same
 HTTP listener and is not gated, so with authentication disabled anyone who can reach the server
