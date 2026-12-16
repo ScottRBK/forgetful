@@ -78,6 +78,15 @@ class MemoryRepository(Protocol):
             existing_memory: Memory,
             search_fields_changed: bool,
     ) -> Memory | None:
+        """Apply a patch as a compare-and-swap on ``existing_memory.version``.
+
+        Implementations must increment ``version`` by one on success and
+        never write the caller-supplied ``version`` token itself. A lost
+        race (the stored version no longer equals ``existing_memory.version``)
+        raises ``ConflictError``; a record that is missing or owned by
+        another user raises ``NotFoundError``, so ownership is never
+        distinguishable from absence.
+        """
         ...
     async def mark_obsolete(
             self,

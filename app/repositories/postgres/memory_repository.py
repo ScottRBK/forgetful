@@ -10,7 +10,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from app.config.logging_config import logging
 from app.config.settings import settings
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -560,10 +560,13 @@ class PostgresMemoryRepository:
         """
         update_data = updated_memory.model_dump(
             exclude_unset=True,
-            exclude={"project_ids", "code_artifact_ids", "document_ids", "file_ids"},
+            exclude={"project_ids", "code_artifact_ids", "document_ids", "file_ids", "version"},
         )
 
         update_data["updated_at"] = datetime.now(UTC)
+        # The caller-supplied token is never written; the stored token
+        # advances by one from the compare-and-swap base instead.
+        update_data["version"] = existing_memory.version + 1
 
         if search_fields_changed:
             merged_memory = existing_memory.model_copy(update=update_data)
@@ -574,14 +577,35 @@ class PostgresMemoryRepository:
         async with self.db_adapter.session(user_id) as session:
             stmt = (
                 update(MemoryTable)
-                .where(MemoryTable.user_id==user_id, MemoryTable.id==memory_id)
+                .where(
+                    MemoryTable.user_id == user_id,
+                    MemoryTable.id == memory_id,
+                    MemoryTable.version == existing_memory.version,
+                )
                 .values(**update_data)
                 .returning(MemoryTable)
             )
 
             try:
                 result = await session.execute(stmt)
-                memory_orm = result.scalar_one()
+                memory_orm = result.scalar_one_or_none()
+                if memory_orm is None:
+                    # Distinguish not-found (including another user's record)
+                    # from a version conflict, mirroring the task repository:
+                    # ownership is in the WHERE clause above and in this check,
+                    # so a foreign caller can never learn revision state.
+                    check = await session.execute(
+                        select(MemoryTable.id).where(
+                            MemoryTable.user_id == user_id,
+                            MemoryTable.id == memory_id,
+                        ),
+                    )
+                    if check.scalar_one_or_none() is None:
+                        raise NotFoundError(f"Memory with id {memory_id} not found")
+                    raise ConflictError(
+                        f"Memory {memory_id} version conflict: expected "
+                        f"{existing_memory.version}, record was modified by another writer",
+                    )
 
                 # Handle relationship updates if provided
                 if updated_memory.project_ids is not None:
@@ -724,6 +748,7 @@ class PostgresMemoryRepository:
                     obsolete_reason=reason,
                     superseded_by=superseded_by,
                     obsoleted_at=datetime.now(UTC),
+                    version=MemoryTable.version + 1,
                 )
                 .returning(MemoryTable)
             )
@@ -754,6 +779,7 @@ class PostgresMemoryRepository:
                     obsolete_reason=None,
                     superseded_by=None,
                     obsoleted_at=None,
+                    version=MemoryTable.version + 1,
                 )
                 .returning(MemoryTable)
             )

@@ -16,6 +16,13 @@ class ConflictError(Exception):
     """Raised when there's a resource conflict (e.g., duplicate key)"""
 
 
+class PreconditionFailedError(Exception):
+    """Raised when a caller-supplied concurrency token does not match the
+    record's current revision and was never issued for that revision
+    (e.g., a version above the current one). Distinct from ConflictError,
+    which covers a stale token whose record has since moved on."""
+
+
 class InvalidStateTransitionError(Exception):
     """Raised when a state machine transition is not allowed"""
 

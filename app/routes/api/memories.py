@@ -13,8 +13,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.exceptions import (
+    ConflictError,
     InvalidStateTransitionError,
     NotFoundError,
+    PreconditionFailedError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
 )
@@ -301,6 +303,7 @@ def register(mcp: FastMCP):
         response = MemoryCreateWriteResponse(
             id=memory.id,
             title=memory.title,
+            version=memory.version,
             linked_memory_ids=memory.linked_memory_ids,
             project_ids=memory.project_ids,
             code_artifact_ids=memory.code_artifact_ids,
@@ -349,6 +352,19 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=503)
         except ValidationError:
             return JSONResponse({"error": "Invalid memory write candidate"}, status_code=400)
+        except ConflictError as exc:
+            # Stale token: the record moved on since the supplied version was
+            # issued. 409 is the codebase mapping for ConflictError version
+            # mismatch (task/plan optimistic-concurrency routes).
+            return JSONResponse(
+                {"error": str(exc), "error_code": "version_conflict"}, status_code=409,
+            )
+        except PreconditionFailedError as exc:
+            # Supplied token does not match the current revision (and was
+            # never issued for it): HTTP 412 Precondition Failed.
+            return JSONResponse(
+                {"error": str(exc), "error_code": "precondition_failed"}, status_code=412,
+            )
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
 

@@ -56,7 +56,8 @@ See [FastMCP Auth Documentation](https://fastmcp.wiki/en/servers/auth/authentica
 | 401 | Unauthorized (missing/invalid token) |
 | 403 | Forbidden (REST write refused while `REST_WRITES_ENABLED=false`: `{"error": "Writes are disabled on this instance"}`) |
 | 404 | Not Found (also returned when a referenced `project_id` does not exist or belongs to another user) |
-| 409 | Conflict (`ConflictError` -- version mismatch in optimistic concurrency) |
+| 409 | Conflict (`ConflictError` -- version mismatch in optimistic concurrency; stale memory `version` token, `error_code="version_conflict"`) |
+| 412 | Precondition Failed (supplied memory `version` token above the current revision, `error_code="precondition_failed"`) |
 | 422 | Unprocessable Entity (`InvalidStateTransitionError`, `DependencyNotMetError`) |
 | 500 | Internal Server Error |
 
@@ -395,6 +396,15 @@ Update an existing memory.
 ```
 
 Provenance fields can be added or updated after memory creation. See POST /api/v1/memories for field descriptions.
+
+Every memory carries a `version` concurrency token (starting at 1, incremented on every
+successful mutation, returned on reads). Sending the token back as `version` (alias
+`expected_version`) makes the update conditional: a token below the current version means the
+record moved on since it was read and the update is rejected with 409
+(`error_code="version_conflict"`); a token above the current version was never issued for the
+record and is rejected with 412 (`error_code="precondition_failed"`). Omitting the token
+updates without the check. A caller who does not own the memory always receives 404, before
+any version evaluation.
 
 **Response:** Flat updated memory object, with `plugin_warnings` only when nonempty (see create
 above). No-op updates skip both phases. Before rejection returns 400; unavailable returns 503.

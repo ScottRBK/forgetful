@@ -215,6 +215,12 @@ class MemoryTable(Base):
     superseded_by: Mapped[int] = mapped_column(Integer, ForeignKey("memories.id", ondelete="SET NULL"), nullable=True)
     obsoleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Optimistic-concurrency token: starts at 1, increments on every
+    # successful mutation (update/obsolete/restore). Returned on reads and
+    # accepted back on the update path; never written from caller-supplied
+    # fields other than the compare-and-swap base in the repository.
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
     # Usage tracking (read-access telemetry). Mutated only by the internal
     # `record_memory_access` repository method so `updated_at` is not distorted.
     access_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

@@ -14,7 +14,12 @@ from uuid import UUID
 
 from app.config.logging_config import logging
 from app.config.settings import settings
-from app.exceptions import InvalidStateTransitionError, NotFoundError
+from app.exceptions import (
+    ConflictError,
+    InvalidStateTransitionError,
+    NotFoundError,
+    PreconditionFailedError,
+)
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
 from app.models.memory_models import (
     LinkedMemory,
@@ -299,6 +304,37 @@ class MemoryService:
             link_outcomes=link_outcomes,
         )
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing_memory: Memory,
+    ) -> None:
+        """Reject a stale update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch), because the messages below name the current
+        revision. A token below the current version was issued for an
+        earlier revision and the record has moved on: ``ConflictError``
+        (HTTP 409, the existing version-mismatch mapping). A token above
+        the current version was never issued for this revision:
+        ``PreconditionFailedError`` (HTTP 412). No token means no check,
+        preserving pre-token callers; the repository compare-and-swap on
+        the freshly read version still closes the in-request race.
+        """
+        if expected_version is None or expected_version == existing_memory.version:
+            return
+        if expected_version < existing_memory.version:
+            raise ConflictError(
+                f"Memory {existing_memory.id} version conflict: expected "
+                f"{expected_version}, current version is {existing_memory.version}. "
+                f"The memory was modified since it was read; re-read and retry.",
+            )
+        raise PreconditionFailedError(
+            f"Memory {existing_memory.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing_memory.version}.",
+        )
+
     async def update_memory(
             self,
             user_id: UUID,
@@ -326,10 +362,19 @@ class MemoryService:
         if existing_memory is None:
             return MemoryUpdateResult(memory=None)
 
+        # Ownership was established by the user-scoped fetch above: a caller
+        # who does not own the record never reaches the version check, so a
+        # mismatched token cannot leak revision state to them (real
+        # repositories raise NotFoundError there instead of returning None).
+        expected_version = updated_memory.version
+        self._validate_expected_version(expected_version, existing_memory)
+
         changed_fields = get_changed_fields(
             input_model=updated_memory,
             existing_model=existing_memory,
         )
+        # The token is a precondition, not a content change.
+        changed_fields.pop("version", None)
 
         if not changed_fields:
             logger.info("no changes detected, returning existing memory",
@@ -348,7 +393,7 @@ class MemoryService:
             relationships = {"project_ids", "code_artifact_ids", "document_ids", "file_ids"}
             proposed_data.update({
                 key: value for key, value in updates.items()
-                if key not in relationships or value is not None
+                if key != "version" and (key not in relationships or value is not None)
             })
             proposed = MemoryCreate.model_validate(proposed_data)
             plugin_warnings = await self._write_plugin.before_save(MemoryWriteRequest(
@@ -363,9 +408,14 @@ class MemoryService:
             )
             if existing_memory is None:
                 return MemoryUpdateResult(memory=None, plugin_warnings=plugin_warnings)
+            # The plugin await opened a window for a concurrent write (and
+            # for ownership to stop applying); re-check both against the
+            # refreshed, user-scoped record before proceeding.
+            self._validate_expected_version(expected_version, existing_memory)
             changed_fields = get_changed_fields(
                 input_model=updated_memory, existing_model=existing_memory,
             )
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return MemoryUpdateResult(
                     memory=existing_memory, plugin_warnings=plugin_warnings,

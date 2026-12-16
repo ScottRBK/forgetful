@@ -499,11 +499,19 @@ class InMemoryMemoryRepository(MemoryRepository):
         if not memory:
             return None
 
-        # Update fields
-        update_data = updated_memory.model_dump(exclude_unset=True)
+        # Mirror the real repositories: compare-and-swap on the base version
+        # the service read, then advance the token by one. The caller's token
+        # is never written back.
+        if memory.version != existing_memory.version:
+            raise ConflictError(
+                f"Memory {memory_id} version conflict: expected "
+                f"{existing_memory.version}, record was modified by another writer",
+            )
+        update_data = updated_memory.model_dump(exclude_unset=True, exclude={"version"})
         for field, value in update_data.items():
             setattr(memory, field, value)
 
+        memory.version += 1
         memory.updated_at = datetime.now(UTC)
         return memory
 
@@ -526,6 +534,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         memory.obsolete_reason = reason
         memory.superseded_by = superseded_by
         memory.obsoleted_at = datetime.now(UTC)
+        memory.version += 1
 
         return True
 
@@ -537,6 +546,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         memory.obsolete_reason = None
         memory.superseded_by = None
         memory.obsoleted_at = None
+        memory.version += 1
         return True
 
     async def list_memories(

@@ -1,7 +1,14 @@
 from datetime import UTC, datetime
 from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+)
 
 from app.config.settings import settings
 
@@ -143,6 +150,17 @@ class MemoryCreate(BaseModel):
 
 class MemoryUpdate(BaseModel):
     """Request model for updating a memory"""
+    version: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("version", "expected_version"),
+        description=(
+            "Concurrency token: the `version` returned when this memory was read. "
+            "If supplied and below the current version, the update is rejected as a "
+            "conflict (409); if above the current version, it is rejected as a failed "
+            "precondition (412). Omit to update without a token check."
+        ),
+    )
     title: str | None = Field(
         None,
         min_length=1,
@@ -270,6 +288,8 @@ class MemoryUpdate(BaseModel):
             return None
         return [item.strip() for item in v if item.strip()]
 
+    model_config = ConfigDict(populate_by_name=True)
+
 
 class MemoryObsoleteRequest(BaseModel):
     """Optional REST body for marking a memory obsolete."""
@@ -282,6 +302,13 @@ class Memory(MemoryCreate):
     id: int
     created_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC), frozen=True)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
+    version: int = Field(
+        default=1,
+        description=(
+            "Concurrency token. Starts at 1 and increments on every successful "
+            "mutation. Send it back as `version` on update to reject stale writes."
+        ),
+    )
     project_ids: list[int] = Field(default_factory=list)
     linked_memory_ids: list[int] = Field(default_factory=list)
     code_artifact_ids: list[int] = Field(default_factory=list, description="Linked code artifact IDs")
@@ -367,6 +394,7 @@ class MemoryCreateResponse(BaseModel):
     """Lightweight response information to confirm memory creation"""
     id: int
     title: str
+    version: int = Field(default=1, description="Concurrency token of the new memory (always 1 at creation)")
     linked_memory_ids: list[int] = Field(default_factory=list)
     project_ids: list[int] = Field(default_factory=list)
     code_artifact_ids: list[int] = Field(default_factory=list)

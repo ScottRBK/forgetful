@@ -481,6 +481,14 @@ def register_memory_tools_metadata(
                     "example": ["updated", "tag"],
                 },
                 {
+                    "name": "version",
+                    "type": "Optional[int]",
+                    "description": "Concurrency token: the `version` returned when this memory was read (alias: expected_version). If below the current version the update fails with MEMORY_VERSION_CONFLICT; if above it, MEMORY_PRECONDITION_FAILED. Omit to update without a token check.",
+                    "required": False,
+                    "default": None,
+                    "example": 3,
+                },
+                {
                     "name": "importance",
                     "type": "Optional[int]",
                     "description": "New importance score 1-10 (optional)",
@@ -594,10 +602,13 @@ def register_memory_tools_metadata(
                 },
             ],
             "returns": (
-                "Flat Memory object after update, with plugin_warnings only when nonempty. "
+                "Flat Memory object after update (including its new `version` concurrency token), "
+                "with plugin_warnings only when nonempty. "
                 "After-save warnings preserve success. Before-save errors: "
                 "WRITE_PLUGIN_REJECTED (correct the stated issue) or "
-                "WRITE_PLUGIN_UNAVAILABLE. No-op updates skip the plugin."
+                "WRITE_PLUGIN_UNAVAILABLE. Stale `version` tokens fail with "
+                "MEMORY_VERSION_CONFLICT; tokens above the current version fail with "
+                "MEMORY_PRECONDITION_FAILED. No-op updates skip the plugin."
             ),
             "examples": [
                 'execute_forgetful_tool("update_memory", {"memory_id": 42, "importance": 9})',

@@ -15,9 +15,11 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import (
     BundleReadDeniedError,
+    ConflictError,
     PlanPluginRejectedError,
     PlanPluginStateChangedError,
     PlanPluginUnavailableError,
+    PreconditionFailedError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
 )
@@ -281,6 +283,7 @@ class MemoryToolAdapters:
         return MemoryCreateWriteResponse(
             id=memory.id,
             title=memory.title,
+            version=memory.version,
             linked_memory_ids=memory.linked_memory_ids,
             project_ids=memory.project_ids,
             code_artifact_ids=memory.code_artifact_ids,
@@ -384,6 +387,7 @@ class MemoryToolAdapters:
         agent_id: str | None = None,
         agent_version: str | None = None,
         agent_model: str | None = None,
+        version: int | None = None,
         **kwargs,
     ) -> MemoryUpdateResponse | None:
         """Adapter for update_memory tool"""
@@ -392,6 +396,13 @@ class MemoryToolAdapters:
             raise ValueError("update_memory requires memory_id (or id)")
         mid = _coerce_int_id(mid, "memory_id")
         logger.info("MCP Tool -> update_memory", extra={"memory_id": mid})
+
+        # Concurrency token: canonical `version`, `expected_version` alias.
+        # Previously both fell into **kwargs and were silently discarded.
+        if version is None and "expected_version" in kwargs:
+            version = kwargs.pop("expected_version")
+        if version is not None:
+            version = _coerce_int_id(version, "version")
 
         user = await get_user_from_auth(ctx)
 
@@ -414,6 +425,7 @@ class MemoryToolAdapters:
             keywords=keywords,
             tags=tags,
             importance=importance,
+            version=version,
             project_ids=project_ids,
             code_artifact_ids=code_artifact_ids,
             document_ids=document_ids,
@@ -441,6 +453,10 @@ class MemoryToolAdapters:
             raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
         except WritePluginUnavailableError as exc:
             raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        except ConflictError as exc:
+            raise ToolError(f"MEMORY_VERSION_CONFLICT: {exc}") from None
+        except PreconditionFailedError as exc:
+            raise ToolError(f"MEMORY_PRECONDITION_FAILED: {exc}") from None
         refreshed_memory = write_result.memory
 
         if refreshed_memory is None:
