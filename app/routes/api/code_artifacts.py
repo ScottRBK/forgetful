@@ -22,6 +22,7 @@ from app.models.code_artifact_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     CodeArtifactDeleteResponse,
     CodeArtifactWriteResponse,
@@ -110,6 +111,7 @@ def register(mcp: FastMCP):
         return JSONResponse(artifact.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/code-artifacts", methods=["POST"])
+    @writes_enabled_only
     async def create_code_artifact(request: Request) -> JSONResponse:
         """Create a new code artifact."""
         try:
@@ -142,6 +144,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/code-artifacts/{artifact_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_code_artifact(request: Request) -> JSONResponse:
         """Update an existing code artifact."""
         try:
@@ -180,6 +183,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/code-artifacts/{artifact_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_code_artifact(request: Request) -> JSONResponse:
         """Delete a code artifact."""
         try:

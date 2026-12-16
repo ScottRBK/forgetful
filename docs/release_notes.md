@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### REST write gate and `rest_writes` capability
+
+`REST_WRITES_ENABLED` (default `true`) now gates writes on the REST API only. While it
+is `false`, every REST write is refused with HTTP 403 and
+`{"error": "Writes are disabled on this instance"}` before the handler runs: no row is
+written, no write plugin runs and no activity event is recorded. Reads keep working, and
+`GET /.well-known` publishes the current value as `capabilities.rest_writes` so clients
+can hide write controls. MCP and the CLI are exempt by design, so the flag is not a
+security boundary; use authentication with read-scoped tokens for genuinely read-only
+access.
+
 ### Non-integer REST path IDs return HTTP 400
 
 A REST path ID that is not an integer, such as `/api/v1/entities/abc/memories`, now returns

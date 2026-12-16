@@ -21,6 +21,7 @@ from app.models.file_models import (
 )
 from app.routes.api.list_pagination import parse_list_pagination
 from app.routes.api.params import parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import FileDeleteResponse, FileWriteResponse
 from app.utils.validation_errors import validation_errors
 
@@ -133,6 +134,7 @@ def register(mcp: FastMCP):
         })
 
     @mcp.custom_route("/api/v1/files", methods=["POST"])
+    @writes_enabled_only
     async def create_file(request: Request) -> JSONResponse:
         """Create a new file."""
         try:
@@ -164,6 +166,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/files/{file_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_file(request: Request) -> JSONResponse:
         """Update an existing file."""
         try:
@@ -201,6 +204,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/files/{file_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_file(request: Request) -> JSONResponse:
         """Delete a file."""
         try:

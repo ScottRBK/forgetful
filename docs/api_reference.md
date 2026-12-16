@@ -54,6 +54,7 @@ See [FastMCP Auth Documentation](https://fastmcp.wiki/en/servers/auth/authentica
 | 201 | Created |
 | 400 | Bad Request (validation error, including a non-integer path ID; `CyclicDependencyError`) |
 | 401 | Unauthorized (missing/invalid token) |
+| 403 | Forbidden (REST write refused while `REST_WRITES_ENABLED=false`: `{"error": "Writes are disabled on this instance"}`) |
 | 404 | Not Found (also returned when a referenced `project_id` does not exist or belongs to another user) |
 | 409 | Conflict (`ConflictError` -- version mismatch in optimistic concurrency) |
 | 422 | Unprocessable Entity (`InvalidStateTransitionError`, `DependencyNotMetError`) |
@@ -105,7 +106,8 @@ hardcoded route. This project-specific endpoint is separate from OAuth's standar
     "sessions": false,
     "skills": false,
     "files": true,
-    "activity_stream": false
+    "activity_stream": false,
+    "rest_writes": true
   },
   "limits": {
     "memory": {
@@ -132,8 +134,25 @@ Each value maps directly to the settings singleton:
 | `skills` | `SKILLS_ENABLED` | Skill operations are enabled. |
 | `files` | `FILES_ENABLED` | File operations are enabled. |
 | `activity_stream` | `ACTIVITY_ENABLED` | Activity tracking and live streaming are enabled. |
+| `rest_writes` | `REST_WRITES_ENABLED` | A client may offer write controls. |
 
 `activity_stream: false` does not disable queries of previously stored activity history.
+
+`rest_writes` is on by default. While it is `false`, every write on the
+REST API is refused with HTTP 403 and `{"error": "Writes are disabled on this instance"}` before the
+request reaches a service, so no row is written, no write plugin runs and no activity event is
+recorded. Reads are unaffected.
+
+The flag gates the REST routes only and is not a security boundary. `/mcp` is served on the same
+HTTP listener and is not gated, so with authentication disabled anyone who can reach the server
+can still write through MCP. MCP and the CLI are exempt by design: they are the operator's own
+tooling. Operators who want genuinely read-only access must configure authentication and issue
+read-scoped tokens; the flag alone does not provide it.
+
+Enabling `rest_writes` does not bypass authentication (when configured) or write plugins, which
+still decide what any individual REST request may do. Token and instance scopes
+(`FORGETFUL_SCOPES` and `scope`/`scp` claims) limit MCP tools and the REST session routes, which check
+  `read:sessions` and `write:sessions`; other REST routes do not check them.
 
 Discovery remains available when all optional features are disabled. Each request reads settings
 without a server-side response cache, database queries, model calls, or user creation. Clients own

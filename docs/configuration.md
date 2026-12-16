@@ -1320,6 +1320,31 @@ ENFORCE_ENV_OVERWRITE=true
 
 ---
 
+## Write Capability
+
+### `REST_WRITES_ENABLED`
+- **Default**: `true`
+- **Description**: Accept writes on the REST API and report that on `GET /.well-known`
+- **Values**: `true`, `false`
+- **Note**: While it is `false`, every REST write is refused with HTTP 403 and
+  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so a
+  refused request writes no row, runs no write plugin and records no activity. Reads keep working.
+  The flag gates the REST routes only and is not a security boundary: `/mcp` is served on the
+  same HTTP listener and is not gated, so with authentication disabled anyone who can reach the
+  server can still write through MCP. MCP tool calls and the CLI are exempt by design. Operators
+  who want genuinely read-only access must configure authentication and issue read-scoped tokens.
+  Enabling it does not bypass authentication (when configured) or write plugins. Token and
+    instance scopes limit MCP tools and the REST session routes, which check
+    `read:sessions` and `write:sessions`; other REST routes do not check them.
+- **Behavior**: Unlike `PLANNING_ENABLED`, `SKILLS_ENABLED`, `FILES_ENABLED` and
+  `SESSIONS_ENABLED`, which `main.py` checks at startup to decide whether to register their
+  routes at all, this flag never unregisters a route. The guarded routes stay registered and
+  `writes_enabled_only` reads `REST_WRITES_ENABLED` on each REST request, refusing writes
+  while it is false. A client that ignores the advertised value still meets the refusal.
+- **Example**: `REST_WRITES_ENABLED=false`
+
+---
+
 ## Activity Tracking Configuration
 
 Activity tracking provides an audit log of all entity lifecycle events (created, updated, deleted). This is an **experimental feature**.
