@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config.logging_config import logging
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError
 from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
@@ -280,26 +280,55 @@ class PostgresCodeArtifactRepository:
                 if not artifact_table:
                     raise NotFoundError(f"Code artifact {artifact_id} not found")
 
-                # Update only provided fields (PATCH)
-                update_data = artifact_data.model_dump(exclude_unset=True)
+                # Update only provided fields (PATCH). The caller-supplied
+                # version token is a precondition, never stored; the stored
+                # token advances by one from the compare-and-swap base.
+                update_data = artifact_data.model_dump(
+                    exclude_unset=True, exclude={"version"},
+                )
                 await ensure_project_owned(session, user_id, update_data.get("project_id"))
 
                 # Ensure language is lowercase if being updated
                 if update_data.get("language"):
                     update_data["language"] = update_data["language"].lower()
 
-                for field, value in update_data.items():
-                    setattr(artifact_table, field, value)
+                update_data["version"] = artifact_table.version + 1
+                update_data["updated_at"] = datetime.now(UTC)
 
-                # Update timestamp
-                artifact_table.updated_at = datetime.now(UTC)
+                stmt = (
+                    update(CodeArtifactsTable)
+                    .where(
+                        CodeArtifactsTable.id == artifact_id,
+                        CodeArtifactsTable.user_id == user_id,
+                        CodeArtifactsTable.version == artifact_table.version,
+                    )
+                    .values(**update_data)
+                    .returning(CodeArtifactsTable)
+                )
+                result = await session.execute(stmt)
+                updated = result.scalar_one_or_none()
+                if updated is None:
+                    current = (
+                        await session.execute(
+                            select(CodeArtifactsTable.version).where(
+                                CodeArtifactsTable.id == artifact_id,
+                                CodeArtifactsTable.user_id == user_id,
+                            ),
+                        )
+                    ).scalar_one_or_none()
+                    if current is None:
+                        raise NotFoundError(f"Code artifact {artifact_id} not found")
+                    raise ConflictError(
+                        f"Code artifact {artifact_id} version conflict: expected "
+                        f"{artifact_table.version}, current version is {current}. "
+                        f"The artifact was modified since it was read; re-read and retry.",
+                    )
 
                 await session.commit()
-                await session.refresh(artifact_table)
 
-                return CodeArtifact.model_validate(artifact_table)
+                return CodeArtifact.model_validate(updated)
 
-        except NotFoundError:
+        except (NotFoundError, ConflictError):
             raise
         except Exception as e:
             logger.error(

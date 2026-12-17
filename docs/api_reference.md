@@ -1153,7 +1153,10 @@ before-save returns 503 with `Code Artifact Write Plugin unavailable.`
 
 ### PUT /api/v1/code-artifacts/{id}
 
-Update an existing code artifact.
+Update an existing code artifact. Send the `version` returned when the artifact was
+read to guard the write: a stale token is refused with HTTP 409 (`version_conflict`)
+and a token above the current version with HTTP 412 (`precondition_failed`). Omitting
+it updates without a token check, as before.
 
 An update that changes nothing skips the plugin entirely. Response semantics match create.
 

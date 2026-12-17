@@ -5,7 +5,7 @@ that can be referenced by memories for documentation and knowledge sharing.
 """
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.config.settings import settings
 
@@ -124,6 +124,17 @@ class CodeArtifactUpdate(BaseModel):
         Add tags: CodeArtifactUpdate(tags=["tag1", "tag2", "tag3"])
         Change language: CodeArtifactUpdate(language="typescript")
     """
+    version: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("version", "expected_version"),
+        description=(
+            "Concurrency token: the `version` returned when this code artifact was read. "
+            "If supplied and below the current version, the update is rejected as a "
+            "conflict (409); if above the current version, it is rejected as a failed "
+            "precondition (412). Omit to update without a token check."
+        ),
+    )
     title: str | None = Field(
         default=None,
         min_length=1,
@@ -217,6 +228,8 @@ class CodeArtifactUpdate(BaseModel):
             raise ValueError(f"Maximum {settings.CODE_ARTIFACT_TAGS_MAX_COUNT} tags allowed")
 
         return cleaned
+    model_config = ConfigDict(populate_by_name=True)
+
 
 
 class CodeArtifact(CodeArtifactCreate):
@@ -245,6 +258,13 @@ class CodeArtifact(CodeArtifactCreate):
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(tz=UTC),
         description="When the artifact was last updated (UTC)",
+    )
+    version: int = Field(
+        default=1,
+        description=(
+            "Concurrency token. Starts at 1 and increments on every successful "
+            "mutation. Send it back as `version` on update to reject stale writes."
+        ),
     )
 
     model_config = ConfigDict(from_attributes=True)

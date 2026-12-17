@@ -11,7 +11,7 @@ from uuid import UUID
 
 from app.config.logging_config import logging
 from app.config.settings import settings
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError, PreconditionFailedError
 from app.models.activity_models import (
     ActionType,
     ActivityEvent,
@@ -341,6 +341,37 @@ class CodeArtifactService:
             artifact_ids=artifact_ids,
         )
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing_artifact: CodeArtifact,
+    ) -> None:
+        """Reject a stale update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch), because the messages below name the current
+        revision. A token below the current version was issued for an
+        earlier revision and the record has moved on: ``ConflictError``
+        (HTTP 409). A token above the current version was never issued
+        for this revision: ``PreconditionFailedError`` (HTTP 412). No
+        token means no check, preserving pre-token callers; the
+        repository compare-and-swap on the freshly read version still
+        closes the in-request race.
+        """
+        if expected_version is None or expected_version == existing_artifact.version:
+            return
+        if expected_version < existing_artifact.version:
+            raise ConflictError(
+                f"Code artifact {existing_artifact.id} version conflict: expected "
+                f"{expected_version}, current version is {existing_artifact.version}. "
+                f"The artifact was modified since it was read; re-read and retry.",
+            )
+        raise PreconditionFailedError(
+            f"Code artifact {existing_artifact.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing_artifact.version}.",
+        )
+
     async def update_code_artifact(
         self,
         user_id: UUID,
@@ -385,10 +416,14 @@ class CodeArtifactService:
         if not existing_artifact:
             raise NotFoundError(f"Code artifact {artifact_id} not found")
 
+        expected_version = artifact_data.version
+        self._validate_expected_version(expected_version, existing_artifact)
+
         # Detect changes
         changed_fields = get_changed_fields(
             input_model=artifact_data, existing_model=existing_artifact,
         )
+        changed_fields.pop("version", None)
 
         plugin_warnings = []
         if changed_fields and self._write_plugin and self._write_plugin.has_before("update"):
@@ -398,7 +433,7 @@ class CodeArtifactService:
             proposed_data = existing_artifact.model_dump(
                 include=set(CodeArtifactCreate.model_fields),
             )
-            proposed_data.update(artifact_data.model_dump(exclude_unset=True))
+            proposed_data.update(artifact_data.model_dump(exclude_unset=True, exclude={"version"}))
             proposed = CodeArtifactCreate.model_validate(proposed_data)
             plugin_warnings = await self._write_plugin.before_save(CodeArtifactWriteRequest(
                 operation="update", user_id=user_id, submitted=submitted,
@@ -410,9 +445,11 @@ class CodeArtifactService:
             )
             if not existing_artifact:
                 raise NotFoundError(f"Code artifact {artifact_id} not found")
+            self._validate_expected_version(expected_version, existing_artifact)
             changed_fields = get_changed_fields(
                 input_model=artifact_data, existing_model=existing_artifact,
             )
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return CodeArtifactWriteResult(
                     artifact=existing_artifact, plugin_warnings=plugin_warnings,
@@ -461,6 +498,7 @@ class CodeArtifactService:
         self,
         user_id: UUID,
         artifact_id: int,
+        expected_version: int | None = None,
     ) -> CodeArtifactDeleteResult:
         """Delete artifact (cascade removes memory associations)
 
@@ -484,6 +522,8 @@ class CodeArtifactService:
             user_id=user_id,
             artifact_id=artifact_id,
         )
+        if existing_artifact:
+            self._validate_expected_version(expected_version, existing_artifact)
 
         plugin_warnings = []
         if existing_artifact and self._write_plugin and self._write_plugin.has_before("delete"):

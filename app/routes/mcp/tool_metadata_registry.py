@@ -1287,6 +1287,7 @@ def register_code_artifact_tools_metadata(
             "parameters": [
                 {"name": "artifact_id", "type": "int", "description": "ID of the artifact to update", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+                {"name": "version", "type": "Optional[int]", "description": "Concurrency token: the `version` returned when this code artifact was read (alias: expected_version). Stale tokens fail with CODE_ARTIFACT_VERSION_CONFLICT; tokens above the current version fail with CODE_ARTIFACT_PRECONDITION_FAILED. Omit to update without a token check.", "required": False, "default": None, "example": 3},
                 {"name": "title", "type": "Optional[str]", "description": "New title", "required": False, "default": None, "example": "Updated title"},
                 {"name": "description", "type": "Optional[str]", "description": "New description", "required": False, "default": None, "example": "Updated description"},
                 {"name": "code", "type": "Optional[str]", "description": "New code", "required": False, "default": None, "example": "def updated(): pass"},

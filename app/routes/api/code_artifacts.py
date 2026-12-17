@@ -11,7 +11,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.exceptions import (
+    ConflictError,
     NotFoundError,
+    PreconditionFailedError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
 )
@@ -21,7 +23,7 @@ from app.models.code_artifact_models import (
     CodeArtifactUpdate,
 )
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_int_list_param, parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_int_param, parse_path_int
 from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     CodeArtifactDeleteResponse,
@@ -199,6 +201,14 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ConflictError as exc:
+            return JSONResponse(
+                {"error": str(exc), "error_code": "version_conflict"}, status_code=409,
+            )
+        except PreconditionFailedError as exc:
+            return JSONResponse(
+                {"error": str(exc), "error_code": "precondition_failed"}, status_code=412,
+            )
         except NotFoundError:
             return JSONResponse({"error": "Code artifact not found"}, status_code=404)
 
@@ -223,14 +233,28 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(e)}, status_code=400)
 
         try:
+            expected_version = parse_int_param(request.query_params, "version")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
             delete_result = await mcp.code_artifact_service.delete_code_artifact(
                 user_id=user.id,
                 artifact_id=artifact_id,
+                expected_version=expected_version,
             )
         except WritePluginRejectedError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ConflictError as exc:
+            return JSONResponse(
+                {"error": str(exc), "error_code": "version_conflict"}, status_code=409,
+            )
+        except PreconditionFailedError as exc:
+            return JSONResponse(
+                {"error": str(exc), "error_code": "precondition_failed"}, status_code=412,
+            )
         except NotFoundError:
             return JSONResponse({"error": "Code artifact not found"}, status_code=404)
 

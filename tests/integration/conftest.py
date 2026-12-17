@@ -1058,12 +1058,13 @@ class InMemoryCodeArtifactRepository(CodeArtifactRepository):
 
             raise NotFoundError(f"Code artifact {artifact_id} not found")
 
-        update_data = artifact_data.model_dump(exclude_unset=True)
+        update_data = artifact_data.model_dump(exclude_unset=True, exclude={"version"})
         if update_data.get("language"):
             update_data["language"] = update_data["language"].lower()
 
         for field, value in update_data.items():
             setattr(artifact, field, value)
+        artifact.version += 1
         artifact.updated_at = datetime.now(UTC)
         return artifact
 
