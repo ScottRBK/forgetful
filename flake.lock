@@ -52,16 +52,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1795986667,
-        "narHash": "sha256-rS3B4KFe7ixTP06jfBv/z3W36Chbpmx8V0tRDcgZ9PI=",
-        "owner": "ScottRBK",
+        "lastModified": 1797466601,
+        "narHash": "sha256-P4aUE/a1BmKCfjnJcry4n0SoUJK4sRj7utQ3kR0+kjA=",
+        "owner": "twstagg",
         "repo": "forgetful-ui",
-        "rev": "7b7c691c79c441ef76ed3c4c0a91e7a63ad5e379",
+        "rev": "915dbe03e30753df50dfe19dc83594e2cc7c7e78",
         "type": "github"
       },
       "original": {
-        "owner": "ScottRBK",
-        "ref": "main",
+        "owner": "twstagg",
+        "ref": "integration/ui-all-contributors",
         "repo": "forgetful-ui",
         "type": "github"
       }

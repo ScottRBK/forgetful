@@ -54,7 +54,7 @@
     # takes its repository and revision as build arguments; it does not read this
     # input, so the two must be moved together by whoever changes either.
     forgetful-ui = {
-      url = "github:ScottRBK/forgetful-ui/main";
+      url = "github:twstagg/forgetful-ui/integration/ui-all-contributors";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         flake-parts.follows = "flake-parts";
