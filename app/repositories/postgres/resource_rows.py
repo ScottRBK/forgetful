@@ -123,6 +123,7 @@ def file_model(file_table: FilesTable) -> File:
         project_id=file_table.project_id,
         created_at=file_table.created_at,
         updated_at=file_table.updated_at,
+        version=file_table.version,
         source_repo=file_table.source_repo,
         source_files=file_table.source_files,
         source_url=file_table.source_url,

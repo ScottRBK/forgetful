@@ -6,7 +6,7 @@ They can be linked to memories and entities for multi-modal knowledge management
 import base64
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.config.settings import settings
 
@@ -127,6 +127,17 @@ class FileUpdate(BaseModel):
     Follows PATCH semantics: only provided fields are updated.
     None/omitted values mean "don't change this field".
     """
+    version: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("version", "expected_version"),
+        description=(
+            "Concurrency token: the `version` returned when this file was read. "
+            "If supplied and below the current version, the update is rejected as a "
+            "conflict (409); if above the current version, it is rejected as a failed "
+            "precondition (412). Omit to update without a token check."
+        ),
+    )
     filename: str | None = Field(
         default=None,
         min_length=1,
@@ -228,6 +239,8 @@ class FileUpdate(BaseModel):
             )
 
         return v
+    model_config = ConfigDict(populate_by_name=True)
+
 
 
 class File(FileCreate):
@@ -255,6 +268,13 @@ class File(FileCreate):
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(tz=UTC),
         description="When the file was last updated (UTC)",
+    )
+    version: int = Field(
+        default=1,
+        description=(
+            "Concurrency token. Starts at 1 and increments on every successful "
+            "mutation. Send it back as `version` on update to reject stale writes."
+        ),
     )
 
     model_config = ConfigDict(from_attributes=True)

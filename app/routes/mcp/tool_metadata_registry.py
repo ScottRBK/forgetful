@@ -2383,6 +2383,7 @@ def register_file_tools_metadata(
             "parameters": [
                 {"name": "file_id", "type": "int", "description": "ID of the file to update", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+                {"name": "version", "type": "Optional[int]", "description": "Concurrency token: the `version` returned when this file was read (alias: expected_version). Stale tokens fail with FILE_VERSION_CONFLICT; tokens above the current version fail with FILE_PRECONDITION_FAILED. Omit to update without a token check.", "required": False, "default": None, "example": 3},
                 {"name": "filename", "type": "Optional[str]", "description": "New filename", "required": False, "default": None, "example": "updated.png"},
                 {"name": "description", "type": "Optional[str]", "description": "New description", "required": False, "default": None, "example": "Updated description"},
                 {"name": "data", "type": "Optional[str]", "description": "New base64 content (replaces file)", "required": False, "default": None},

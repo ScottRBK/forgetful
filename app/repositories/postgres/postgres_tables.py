@@ -709,6 +709,12 @@ class FilesTable(Base):
         nullable=False,
     )
 
+    # Optimistic-concurrency token: starts at 1, increments on every
+    # successful mutation. Returned on reads and accepted back on the
+    # update path; never written from caller-supplied fields other than
+    # the compare-and-swap base in the repository.
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
     # Relationships
     user: Mapped["UsersTable"] = relationship("UsersTable", back_populates="files")
     project: Mapped["ProjectsTable"] = relationship("ProjectsTable", back_populates="files")

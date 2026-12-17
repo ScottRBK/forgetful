@@ -1378,13 +1378,14 @@ class InMemoryFileRepository(FileRepository):
             from app.exceptions import NotFoundError
             raise NotFoundError(f"File {file_id} not found")
 
-        update_data = file_data.model_dump(exclude_unset=True)
+        update_data = file_data.model_dump(exclude_unset=True, exclude={"version"})
         if update_data.get("data"):
             decoded = base64.b64decode(update_data["data"])
             update_data["size_bytes"] = len(decoded)
 
         for field, value in update_data.items():
             setattr(file_obj, field, value)
+        file_obj.version += 1
         file_obj.updated_at = datetime.now(UTC)
         return file_obj
 

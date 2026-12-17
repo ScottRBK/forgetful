@@ -131,4 +131,5 @@ def file_model(file_table: FilesTable) -> File:
         agent_model=file_table.agent_model,
         created_at=file_table.created_at,
         updated_at=file_table.updated_at,
+        version=file_table.version,
     )

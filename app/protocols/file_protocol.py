@@ -124,6 +124,12 @@ class FileRepository(Protocol):
         Raises:
             NotFoundError: If file not found or not owned by user
             ValidationError: If update data is invalid
+            ConflictError: If the stored version moved on since the record
+                was read (lost compare-and-swap race)
+
+        Implementations apply the patch as a compare-and-swap on the
+        current version, incrementing it by one on success and never
+        writing the caller-supplied token itself.
         """
         ...
 

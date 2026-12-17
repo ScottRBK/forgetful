@@ -1268,7 +1268,10 @@ returns 503 with `File Write Plugin unavailable.`
 ### PUT /api/v1/files/{id}
 
 Update a file. An update that changes nothing skips the plugin entirely.
-Response semantics match create.
+Response semantics match create. Send the `version` returned when the file was read to
+guard the write: a stale token is refused with HTTP 409 (`version_conflict`) and a token
+above the current version with HTTP 412 (`precondition_failed`). Omitting it updates
+without a token check, as before.
 
 ### DELETE /api/v1/files/{id}
 

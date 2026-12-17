@@ -11,7 +11,7 @@ from uuid import UUID
 
 from app.config.logging_config import logging
 from app.config.settings import settings
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError, PreconditionFailedError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
 from app.models.file_models import (
     File,
@@ -374,6 +374,37 @@ class FileService:
             file_ids=file_ids,
         )
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing_file: File,
+    ) -> None:
+        """Reject a stale update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch), because the messages below name the current
+        revision. A token below the current version was issued for an
+        earlier revision and the record has moved on: ``ConflictError``
+        (HTTP 409). A token above the current version was never issued
+        for this revision: ``PreconditionFailedError`` (HTTP 412). No
+        token means no check, preserving pre-token callers; the
+        repository compare-and-swap on the freshly read version still
+        closes the in-request race.
+        """
+        if expected_version is None or expected_version == existing_file.version:
+            return
+        if expected_version < existing_file.version:
+            raise ConflictError(
+                f"File {existing_file.id} version conflict: expected "
+                f"{expected_version}, current version is {existing_file.version}. "
+                f"The file was modified since it was read; re-read and retry.",
+            )
+        raise PreconditionFailedError(
+            f"File {existing_file.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing_file.version}.",
+        )
+
     async def update_file(
         self,
         user_id: UUID,
@@ -417,9 +448,13 @@ class FileService:
         if not existing_file:
             raise NotFoundError(f"File {file_id} not found")
 
+        expected_version = file_data.version
+        self._validate_expected_version(expected_version, existing_file)
+
         changed_fields = get_changed_fields(
             input_model=file_data, existing_model=existing_file,
         )
+        changed_fields.pop("version", None)
 
         plugin_warnings = []
         if changed_fields and self._write_plugin and self._write_plugin.has_before("update"):
@@ -427,7 +462,7 @@ class FileService:
             # snapshot, not just the changed fields, so a rule reading an
             # untouched field sees it on update as well as on create.
             proposed_data = existing_file.model_dump(include=set(FileCreate.model_fields))
-            proposed_data.update(file_data.model_dump(exclude_unset=True))
+            proposed_data.update(file_data.model_dump(exclude_unset=True, exclude={"version"}))
             proposed = FileCreate.model_validate(proposed_data)
             plugin_warnings = await self._write_plugin.before_save(FileWriteRequest(
                 operation="update", user_id=user_id, submitted=submitted,
@@ -439,9 +474,11 @@ class FileService:
             )
             if not existing_file:
                 raise NotFoundError(f"File {file_id} not found")
+            self._validate_expected_version(expected_version, existing_file)
             changed_fields = get_changed_fields(
                 input_model=file_data, existing_model=existing_file,
             )
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return FileWriteResult(
                     file=existing_file, plugin_warnings=plugin_warnings,
@@ -489,6 +526,7 @@ class FileService:
         self,
         user_id: UUID,
         file_id: int,
+        expected_version: int | None = None,
     ) -> FileDeleteResult:
         """Delete file (cascade removes memory/entity associations)
 
@@ -511,6 +549,8 @@ class FileService:
             user_id=user_id,
             file_id=file_id,
         )
+        if existing_file:
+            self._validate_expected_version(expected_version, existing_file)
 
         plugin_warnings = []
         if existing_file and self._write_plugin and self._write_plugin.has_before("delete"):

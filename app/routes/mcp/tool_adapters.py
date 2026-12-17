@@ -2642,8 +2642,12 @@ class FileToolAdapters:
         agent_id: str | None = None,
         agent_version: str | None = None,
         agent_model: str | None = None,
+        version: int | None = None,
+        expected_version: int | None = None,
     ):
         """Adapter for update_file tool"""
+        if version is None:
+            version = expected_version
         from app.models.file_models import FileUpdate
 
         user = await get_user_from_auth(ctx)
@@ -2664,6 +2668,7 @@ class FileToolAdapters:
             agent_id=agent_id,
             agent_version=agent_version,
             agent_model=agent_model,
+            version=version,
         )
 
         file_data = FileUpdate(**updated_dict)
@@ -2678,6 +2683,10 @@ class FileToolAdapters:
             raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
         except WritePluginUnavailableError as exc:
             raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        except ConflictError as exc:
+            raise ToolError(f"FILE_VERSION_CONFLICT: {exc}") from None
+        except PreconditionFailedError as exc:
+            raise ToolError(f"FILE_PRECONDITION_FAILED: {exc}") from None
 
         return FileWriteResponse(
             **write_result.file.model_dump(), plugin_warnings=write_result.plugin_warnings,

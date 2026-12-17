@@ -4,10 +4,10 @@ import base64
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config.logging_config import logging
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError
 from app.models.file_models import (
     File,
     FileCreate,
@@ -278,27 +278,54 @@ class PostgresFileRepository:
                 if not file_table:
                     raise NotFoundError(f"File {file_id} not found")
 
-                update_data = file_data.model_dump(exclude_unset=True)
+                update_data = file_data.model_dump(
+                    exclude_unset=True, exclude={"version"},
+                )
                 await ensure_project_owned(session, user_id, update_data.get("project_id"))
 
                 # Handle data field specially - decode base64 and update size
                 if "data" in update_data and update_data["data"] is not None:
                     decoded_data = base64.b64decode(update_data["data"])
-                    file_table.data = decoded_data
-                    file_table.size_bytes = len(decoded_data)
-                    del update_data["data"]
+                    update_data["data"] = decoded_data
+                    update_data["size_bytes"] = len(decoded_data)
 
-                for field, value in update_data.items():
-                    setattr(file_table, field, value)
+                update_data["version"] = file_table.version + 1
+                update_data["updated_at"] = datetime.now(UTC)
 
-                file_table.updated_at = datetime.now(UTC)
+                stmt = (
+                    update(FilesTable)
+                    .where(
+                        FilesTable.id == file_id,
+                        FilesTable.user_id == user_id,
+                        FilesTable.version == file_table.version,
+                    )
+                    .values(**update_data)
+                    .returning(FilesTable)
+                )
+                result = await session.execute(stmt)
+                updated = result.scalar_one_or_none()
+                if updated is None:
+                    current = (
+                        await session.execute(
+                            select(FilesTable.version).where(
+                                FilesTable.id == file_id,
+                                FilesTable.user_id == user_id,
+                            ),
+                        )
+                    ).scalar_one_or_none()
+                    if current is None:
+                        raise NotFoundError(f"File {file_id} not found")
+                    raise ConflictError(
+                        f"File {file_id} version conflict: expected "
+                        f"{file_table.version}, current version is {current}. "
+                        f"The file was modified since it was read; re-read and retry.",
+                    )
 
                 await session.commit()
-                await session.refresh(file_table)
 
-                return self._to_file_model(file_table)
+                return self._to_file_model(updated)
 
-        except NotFoundError:
+        except (NotFoundError, ConflictError):
             raise
         except Exception as e:
             logger.error(
