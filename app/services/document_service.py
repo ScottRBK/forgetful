@@ -11,7 +11,7 @@ from uuid import UUID
 
 from app.config.logging_config import logging
 from app.config.settings import settings
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError, PreconditionFailedError
 from app.models.activity_models import (
     ActionType,
     ActivityEvent,
@@ -381,6 +381,37 @@ class DocumentService:
             document_ids=document_ids,
         )
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing_document: Document,
+    ) -> None:
+        """Reject a stale update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch), because the messages below name the current
+        revision. A token below the current version was issued for an
+        earlier revision and the record has moved on: ``ConflictError``
+        (HTTP 409). A token above the current version was never issued
+        for this revision: ``PreconditionFailedError`` (HTTP 412). No
+        token means no check, preserving pre-token callers; the
+        repository compare-and-swap on the freshly read version still
+        closes the in-request race.
+        """
+        if expected_version is None or expected_version == existing_document.version:
+            return
+        if expected_version < existing_document.version:
+            raise ConflictError(
+                f"Document {existing_document.id} version conflict: expected "
+                f"{expected_version}, current version is {existing_document.version}. "
+                f"The document was modified since it was read; re-read and retry.",
+            )
+        raise PreconditionFailedError(
+            f"Document {existing_document.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing_document.version}.",
+        )
+
     async def update_document(
         self,
         user_id: UUID,
@@ -422,16 +453,24 @@ class DocumentService:
         if not existing_document:
             raise NotFoundError(f"Document {document_id} not found")
 
+        # Ownership was established by the user-scoped fetch above, so a
+        # mismatched token cannot leak revision state to a non-owner.
+        expected_version = document_data.version
+        self._validate_expected_version(expected_version, existing_document)
+
         # Detect changes
         changed_fields = get_changed_fields(
             input_model=document_data, existing_model=existing_document,
         )
+        # The token is a precondition, not a content change.
+        changed_fields.pop("version", None)
 
         plugin_warnings = []
         if changed_fields and self._write_plugin and self._write_plugin.has_before("update"):
             # proposed must mirror DocumentRepository.update_document merge rules.
             merged = existing_document.model_dump(include=set(DocumentCreate.model_fields))
             updates = document_data.model_dump(exclude_unset=True)
+            updates.pop("version", None)
             merged.update(updates)
             if updates.get("content"):
                 merged["size_bytes"] = len(updates["content"].encode("utf-8"))
@@ -445,9 +484,13 @@ class DocumentService:
             )
             if not existing_document:
                 raise NotFoundError(f"Document {document_id} not found")
+            # Re-check against the refreshed, user-scoped record: the plugin
+            # await opened a window for a concurrent write.
+            self._validate_expected_version(expected_version, existing_document)
             changed_fields = get_changed_fields(
                 input_model=document_data, existing_model=existing_document,
             )
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return DocumentWriteResult(
                     document=existing_document, plugin_warnings=plugin_warnings,
@@ -493,6 +536,7 @@ class DocumentService:
         self,
         user_id: UUID,
         document_id: int,
+        expected_version: int | None = None,
     ) -> DocumentDeleteResult:
         """Delete document (cascade removes memory associations)
 
@@ -516,6 +560,11 @@ class DocumentService:
             user_id=user_id,
             document_id=document_id,
         )
+        # Optional delete guard: a stale token refuses before the plugin or
+        # any mutation, after ownership has been established by the fetch.
+        # No token preserves today's unconditional delete.
+        if existing_document:
+            self._validate_expected_version(expected_version, existing_document)
 
         plugin_warnings = []
         if existing_document and self._write_plugin and self._write_plugin.has_before("delete"):

@@ -1208,12 +1208,13 @@ class InMemoryDocumentRepository(DocumentRepository):
 
             raise NotFoundError(f"Document {document_id} not found")
 
-        update_data = document_data.model_dump(exclude_unset=True)
+        update_data = document_data.model_dump(exclude_unset=True, exclude={"version"})
         if update_data.get("content"):
             update_data["size_bytes"] = len(update_data["content"].encode("utf-8"))
 
         for field, value in update_data.items():
             setattr(document, field, value)
+        document.version += 1
         document.updated_at = datetime.now(UTC)
         return document
 

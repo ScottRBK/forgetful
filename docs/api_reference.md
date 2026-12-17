@@ -1042,10 +1042,13 @@ rejections return HTTP 400; unavailable before-save returns HTTP 503.
 
 ### PUT /api/v1/documents/{id}
 
-Update an existing document.
+Update an existing document. Send the `version` returned when the document was read to
+guard the write: a stale token is refused with HTTP 409 (`version_conflict`) and a token
+above the current version with HTTP 412 (`precondition_failed`). Omitting it updates
+without a token check, as before.
 
-**Response:** Flat document object, with `plugin_warnings` only when nonempty (see create).
-No-op updates skip the plugin.
+**Response:** Flat document object (including its new `version`), with `plugin_warnings`
+only when nonempty (see create). No-op updates skip the plugin.
 
 ### DELETE /api/v1/documents/{id}
 

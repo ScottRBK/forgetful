@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.config.logging_config import logging
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, NotFoundError
 from app.models.document_models import (
     Document,
     DocumentCreate,
@@ -294,26 +294,55 @@ class SqliteDocumentRepository:
                 if not document_table:
                     raise NotFoundError(f"Document {document_id} not found")
 
-                # Update only provided fields (PATCH)
-                update_data = document_data.model_dump(exclude_unset=True)
+                # Update only provided fields (PATCH). The caller-supplied
+                # version token is a precondition, never stored; the stored
+                # token advances by one from the compare-and-swap base.
+                update_data = document_data.model_dump(
+                    exclude_unset=True, exclude={"version"},
+                )
                 await ensure_project_owned(session, user_id, update_data.get("project_id"))
 
                 # Recalculate size_bytes if content is being updated
                 if update_data.get("content"):
                     update_data["size_bytes"] = len(update_data["content"].encode("utf-8"))
 
-                for field, value in update_data.items():
-                    setattr(document_table, field, value)
+                update_data["version"] = document_table.version + 1
+                update_data["updated_at"] = datetime.now(UTC)
 
-                # Update timestamp
-                document_table.updated_at = datetime.now(UTC)
+                stmt = (
+                    update(DocumentsTable)
+                    .where(
+                        DocumentsTable.id == document_id,
+                        DocumentsTable.user_id == str(user_id),
+                        DocumentsTable.version == document_table.version,
+                    )
+                    .values(**update_data)
+                    .returning(DocumentsTable)
+                )
+                result = await session.execute(stmt)
+                updated = result.scalar_one_or_none()
+                if updated is None:
+                    current = (
+                        await session.execute(
+                            select(DocumentsTable.version).where(
+                                DocumentsTable.id == document_id,
+                                DocumentsTable.user_id == str(user_id),
+                            ),
+                        )
+                    ).scalar_one_or_none()
+                    if current is None:
+                        raise NotFoundError(f"Document {document_id} not found")
+                    raise ConflictError(
+                        f"Document {document_id} version conflict: expected "
+                        f"{document_table.version}, current version is {current}. "
+                        f"The document was modified since it was read; re-read and retry.",
+                    )
 
                 await session.commit()
-                await session.refresh(document_table)
 
-                return Document.model_validate(document_table)
+                return Document.model_validate(updated)
 
-        except NotFoundError:
+        except (NotFoundError, ConflictError):
             raise
         except Exception as e:
             logger.error(

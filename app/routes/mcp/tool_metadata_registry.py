@@ -1430,6 +1430,7 @@ def register_document_tools_metadata(
             "parameters": [
                 {"name": "document_id", "type": "int", "description": "ID of the document to update", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+                {"name": "version", "type": "Optional[int]", "description": "Concurrency token: the `version` returned when this document was read (alias: expected_version). Stale tokens fail with DOCUMENT_VERSION_CONFLICT; tokens above the current version fail with DOCUMENT_PRECONDITION_FAILED. Omit to update without a token check.", "required": False, "default": None, "example": 3},
                 {"name": "title", "type": "Optional[str]", "description": "New title", "required": False, "default": None, "example": "Updated title"},
                 {"name": "description", "type": "Optional[str]", "description": "New description", "required": False, "default": None, "example": "Updated description"},
                 {"name": "content", "type": "Optional[str]", "description": "New content", "required": False, "default": None, "example": "# Updated\\n\\nNew content..."},

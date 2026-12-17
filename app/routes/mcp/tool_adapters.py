@@ -1451,8 +1451,12 @@ class DocumentToolAdapters:
         agent_id: str | None = None,
         agent_version: str | None = None,
         agent_model: str | None = None,
+        version: int | None = None,
+        expected_version: int | None = None,
     ) -> Document:
         """Adapter for update_document tool"""
+        if version is None:
+            version = expected_version
         user = await get_user_from_auth(ctx)
 
         updated_dict = filter_none_values(
@@ -1472,6 +1476,7 @@ class DocumentToolAdapters:
             agent_id=agent_id,
             agent_version=agent_version,
             agent_model=agent_model,
+            version=version,
         )
 
         document_data = DocumentUpdate(**updated_dict)
@@ -1486,6 +1491,10 @@ class DocumentToolAdapters:
             raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
         except WritePluginUnavailableError as exc:
             raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        except ConflictError as exc:
+            raise ToolError(f"DOCUMENT_VERSION_CONFLICT: {exc}") from None
+        except PreconditionFailedError as exc:
+            raise ToolError(f"DOCUMENT_PRECONDITION_FAILED: {exc}") from None
 
         return DocumentWriteResponse(
             **write_result.document.model_dump(), plugin_warnings=write_result.plugin_warnings,
