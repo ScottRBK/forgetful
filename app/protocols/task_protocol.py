@@ -70,7 +70,16 @@ class TaskRepository(Protocol):
 
     async def update_task(
         self, user_id: UUID, task_id: int, task_data: TaskUpdate,
-    ) -> Task: ...
+    ) -> Task:
+        """Apply a plain metadata patch as a compare-and-swap on version.
+
+        The stored version increments by one on success and is never
+        written from the caller-supplied token. A lost race raises
+        ``ConflictError`` with ``error_code="version_conflict"``. This is
+        the plain update path only; transitions and claims keep their
+        own required-version compare-and-swap.
+        """
+        ...
 
     async def delete_task(self, user_id: UUID, task_id: int) -> bool: ...
 

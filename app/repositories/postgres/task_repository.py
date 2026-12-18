@@ -318,21 +318,50 @@ class PostgresTaskRepository:
         self, user_id: UUID, task_id: int, task_data: TaskUpdate,
     ) -> Task:
         async with self.db_adapter.session(user_id) as session:
-            update_data = task_data.model_dump(exclude_unset=True)
+            update_data = task_data.model_dump(exclude_unset=True, exclude={"version"})
             if not update_data:
                 return await self.get_task_by_id(user_id, task_id)
 
+            current_version = (
+                await session.execute(
+                    select(TasksTable.version).where(
+                        TasksTable.user_id == user_id, TasksTable.id == task_id,
+                    ),
+                )
+            ).scalar_one_or_none()
+            if current_version is None:
+                raise NotFoundError(f"Task with id {task_id} not found")
+
+            update_data["version"] = current_version + 1
             update_data["updated_at"] = datetime.now(UTC)
             stmt = (
                 update(TasksTable)
-                .where(TasksTable.user_id == user_id, TasksTable.id == task_id)
+                .where(
+                    TasksTable.user_id == user_id,
+                    TasksTable.id == task_id,
+                    TasksTable.version == current_version,
+                )
                 .values(**update_data)
                 .returning(TasksTable)
             )
             result = await session.execute(stmt)
             task_orm = result.scalar_one_or_none()
             if not task_orm:
-                raise NotFoundError(f"Task with id {task_id} not found")
+                stored = (
+                    await session.execute(
+                        select(TasksTable.version).where(
+                            TasksTable.user_id == user_id, TasksTable.id == task_id,
+                        ),
+                    )
+                ).scalar_one_or_none()
+                if stored is None:
+                    raise NotFoundError(f"Task with id {task_id} not found")
+                raise ConflictError(
+                    f"Task {task_id} version conflict: expected "
+                    f"{current_version}, current version is {stored}. "
+                    f"The task was modified since it was read; re-read and retry.",
+                    error_code="version_conflict",
+                )
             await session.refresh(task_orm, attribute_names=["criteria", "depends_on"])
             return Task.model_validate(task_orm)
 

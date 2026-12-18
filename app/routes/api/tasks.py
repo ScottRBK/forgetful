@@ -13,6 +13,7 @@ from app.exceptions import (
     DependencyNotMetError,
     InvalidStateTransitionError,
     NotFoundError,
+    PreconditionFailedError,
     WritePluginRejectedError,
     WritePluginUnavailableError,
 )
@@ -214,6 +215,16 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ConflictError as exc:
+            body = {"error": str(exc)}
+            if getattr(exc, "error_code", None):
+                body["error_code"] = exc.error_code
+            return JSONResponse(body, status_code=409)
+        except PreconditionFailedError as exc:
+            body = {"error": str(exc)}
+            if getattr(exc, "error_code", None):
+                body["error_code"] = exc.error_code
+            return JSONResponse(body, status_code=412)
         except NotFoundError:
             return JSONResponse({"error": "Task not found"}, status_code=404)
         if not write_result:
@@ -237,11 +248,27 @@ def register(mcp: FastMCP):
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         try:
-            result = await mcp.task_service.delete_task(user_id=user.id, task_id=task_id)
+            expected_version = parse_int_param(request.query_params, "version")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        try:
+            result = await mcp.task_service.delete_task(
+                user_id=user.id, task_id=task_id, expected_version=expected_version,
+            )
         except WritePluginRejectedError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ConflictError as exc:
+            body = {"error": str(exc)}
+            if getattr(exc, "error_code", None):
+                body["error_code"] = exc.error_code
+            return JSONResponse(body, status_code=409)
+        except PreconditionFailedError as exc:
+            body = {"error": str(exc)}
+            if getattr(exc, "error_code", None):
+                body["error_code"] = exc.error_code
+            return JSONResponse(body, status_code=412)
         if not result.success:
             return JSONResponse({"error": "Task not found"}, status_code=404)
         payload = PlanningDeleteResponse(success=True, plugin_warnings=result.plugin_warnings)

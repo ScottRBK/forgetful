@@ -12,6 +12,7 @@ from app.exceptions import (
     PlanPluginRejectedError,
     PlanPluginStateChangedError,
     PlanPluginUnavailableError,
+    PreconditionFailedError,
 )
 from app.models.activity_models import (
     ActionType,
@@ -255,6 +256,39 @@ class TaskService:
         logger.info("tasks retrieved", extra={"count": len(tasks)})
         return tasks
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing: Task,
+    ) -> None:
+        """Reject a stale plain update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch), because the messages below name the current
+        revision. A token below the current version was issued for an
+        earlier revision: ``ConflictError`` (HTTP 409,
+        ``error_code="version_conflict"``). A token above the current
+        version was never issued: ``PreconditionFailedError`` (412). No
+        token means no check, preserving pre-token callers; the
+        repository compare-and-swap still closes the in-request race.
+        Transitions and claims keep their own required-version checks.
+        """
+        if expected_version is None or expected_version == existing.version:
+            return
+        if expected_version < existing.version:
+            raise ConflictError(
+                f"Task {existing.id} version conflict: expected "
+                f"{expected_version}, current version is {existing.version}. "
+                f"The task was modified since it was read; re-read and retry.",
+                error_code="version_conflict",
+            )
+        raise PreconditionFailedError(
+            f"Task {existing.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing.version}.",
+            error_code="precondition_failed",
+        )
+
     async def update_task(
         self, user_id: UUID, task_id: int, task_data: TaskUpdate,
     ) -> TaskWriteResult | None:
@@ -270,7 +304,11 @@ class TaskService:
         if not existing:
             return None
 
+        expected_version = task_data.version
+        self._validate_expected_version(expected_version, existing)
+
         changed_fields = get_changed_fields(input_model=task_data, existing_model=existing)
+        changed_fields.pop("version", None)
         if not changed_fields:
             # Nothing to write, so nothing to ask the plugin about.
             return TaskWriteResult(task=existing, plugin_warnings=[])
@@ -279,7 +317,7 @@ class TaskService:
         if self._write_plugin and self._write_plugin.has_before("update"):
             # Merged view of the task metadata as it will be after the write.
             proposed_data = existing.model_dump(include=set(TaskCreate.model_fields))
-            proposed_data.update(task_data.model_dump(exclude_unset=True))
+            proposed_data.update(task_data.model_dump(exclude_unset=True, exclude={"version"}))
             proposed = TaskCreate.model_validate(proposed_data)
             plugin_warnings = await self._write_plugin.before_save(TaskWriteRequest(
                 operation="update", user_id=user_id, submitted=submitted,
@@ -288,7 +326,9 @@ class TaskService:
             existing = await self.task_repo.get_task_by_id(user_id=user_id, task_id=task_id)
             if not existing:
                 return None
+            self._validate_expected_version(expected_version, existing)
             changed_fields = get_changed_fields(input_model=task_data, existing_model=existing)
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return TaskWriteResult(task=existing, plugin_warnings=plugin_warnings)
 
@@ -316,13 +356,16 @@ class TaskService:
 
         return TaskWriteResult(task=updated, plugin_warnings=plugin_warnings)
 
-    async def delete_task(self, user_id: UUID, task_id: int) -> TaskDeleteResult:
+    async def delete_task(
+        self, user_id: UUID, task_id: int, expected_version: int | None = None,
+    ) -> TaskDeleteResult:
         logger.info("deleting task", extra={"user_id": str(user_id), "task_id": task_id})
 
         existing = await self.task_repo.get_task_by_id(user_id=user_id, task_id=task_id)
         if not existing:
             return TaskDeleteResult(success=False)
 
+        self._validate_expected_version(expected_version, existing)
         plan_id = existing.plan_id
         task_warnings: list[PluginWarning] = []
         if self._write_plugin and self._write_plugin.has_before("delete"):
@@ -821,7 +864,10 @@ class TaskService:
 
         Policy failure is advisory for this secondary mutation. Other failures
         retain existing propagation, even though the task has already committed.
-        The plan repository has no CAS: concurrent completions can both dispatch.
+        The plan repository compare-and-swaps on version for token-bearing
+        updates; automatic completions carry no token and tolerate losing
+        that race when the plan is already completed, so concurrent
+        completions can both dispatch.
         Rechecking tasks after policy narrows the race window but is not atomic.
         """
         if not await self._plan_tasks_allow_completion(user_id, plan_id):
