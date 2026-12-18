@@ -711,9 +711,12 @@ class MemoryToolAdapters:
         ctx: Context,
         memory_id: int | None = None,
         id: int | None = None,
+        track_access: bool = True,
         **kwargs,
     ) -> Memory:
         """Adapter for get_memory tool"""
+        if not isinstance(track_access, bool):
+            raise ValueError("track_access must be a boolean")
         mid = memory_id if memory_id is not None else id
         if mid is None:
             raise ValueError("get_memory requires memory_id (or id)")
@@ -723,7 +726,7 @@ class MemoryToolAdapters:
         user = await get_user_from_auth(ctx)
 
         memory = await self.memory_service.get_memory(
-            user_id=user.id, memory_id=mid,
+            user_id=user.id, memory_id=mid, track_access=track_access,
         )
 
         logger.info(

@@ -686,6 +686,17 @@ def register_memory_tools_metadata(
                     "example": 42,
                 },
                 {
+                    "name": "track_access",
+                    "type": "bool",
+                    "description": (
+                        "When false, skips read-event and usage-counter tracking "
+                        "(for inspection or audit reads). Default true."
+                    ),
+                    "required": False,
+                    "default": True,
+                    "example": False,
+                },
+                {
                     "name": "ctx",
                     "type": "Context",
                     "description": "FastMCP Context (automatically injected)",
@@ -695,6 +706,7 @@ def register_memory_tools_metadata(
             "returns": "Complete Memory object with all fields",
             "examples": [
                 'execute_forgetful_tool("get_memory", {"memory_id": 42})',
+                'execute_forgetful_tool("get_memory", {"memory_id": 42, "track_access": False})',
             ],
             "tags": ["memory", "retrieve", "read"],
         },
