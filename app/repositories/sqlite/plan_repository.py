@@ -154,7 +154,9 @@ class SqlitePlanRepository:
 
         try:
             async with self.db_adapter.session(user_id) as session:
-                update_data = plan_data.model_dump(exclude_unset=True)
+                update_data = plan_data.model_dump(
+                    exclude_unset=True, exclude={"version"},
+                )
                 if not update_data:
                     stmt = (
                         select(PlansTable)
@@ -167,17 +169,46 @@ class SqlitePlanRepository:
                         raise NotFoundError(f"Plan with id {plan_id} not found")
                     return Plan.model_validate(plan_orm)
 
+                current_version = (
+                    await session.execute(
+                        select(PlansTable.version).where(
+                            PlansTable.user_id == str(user_id), PlansTable.id == plan_id,
+                        ),
+                    )
+                ).scalar_one_or_none()
+                if current_version is None:
+                    raise NotFoundError(f"Plan with id {plan_id} not found")
+
+                update_data["version"] = current_version + 1
                 update_data["updated_at"] = datetime.now(UTC)
                 stmt = (
                     update(PlansTable)
-                    .where(PlansTable.user_id == str(user_id), PlansTable.id == plan_id)
+                    .where(
+                        PlansTable.user_id == str(user_id),
+                        PlansTable.id == plan_id,
+                        PlansTable.version == current_version,
+                    )
                     .values(**update_data)
                     .returning(PlansTable)
                 )
                 result = await session.execute(stmt)
                 plan_orm = result.scalar_one_or_none()
                 if not plan_orm:
-                    raise NotFoundError(f"Plan with id {plan_id} not found")
+                    stored = (
+                        await session.execute(
+                            select(PlansTable.version).where(
+                                PlansTable.user_id == str(user_id), PlansTable.id == plan_id,
+                            ),
+                        )
+                    ).scalar_one_or_none()
+                    if stored is None:
+                        raise NotFoundError(f"Plan with id {plan_id} not found")
+                    raise ConflictError(
+                        f"Plan {plan_id} version conflict: expected "
+                        f"{current_version}, current version is {stored}. "
+                        f"The plan was modified since it was read; re-read and retry.",
+                        error_code="version_conflict",
+                    )
                 await session.refresh(plan_orm, attribute_names=["tasks"])
                 return Plan.model_validate(plan_orm)
         except IntegrityError as exc:

@@ -1942,9 +1942,10 @@ class InMemoryPlanRepository(PlanRepository):
 
             raise NotFoundError(f"Plan with id {plan_id} not found")
 
-        update_data = plan_data.model_dump(exclude_unset=True)
+        update_data = plan_data.model_dump(exclude_unset=True, exclude={"version"})
         for field, value in update_data.items():
             setattr(plan, field, value)
+        plan.version += 1
         plan.updated_at = datetime.now(UTC)
         return plan
 
@@ -2167,9 +2168,10 @@ class InMemoryTaskRepository(TaskRepository):
 
             raise NotFoundError(f"Task with id {task_id} not found")
 
-        update_data = task_data.model_dump(exclude_unset=True)
+        update_data = task_data.model_dump(exclude_unset=True, exclude={"version"})
         for field, value in update_data.items():
             setattr(task, field, value)
+        task.version += 1
         task.updated_at = datetime.now(UTC)
         return task
 

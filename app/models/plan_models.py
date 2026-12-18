@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -191,6 +192,18 @@ class PlanCreate(BaseModel):
 
 class PlanUpdate(BaseModel):
     """PATCH model for updating a plan."""
+
+    version: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("version", "expected_version"),
+        description=(
+            "Concurrency token: the `version` returned when this plan was read. "
+            "If supplied and below the current version, the update is rejected as a "
+            "conflict (409); if above the current version, it is rejected as a failed "
+            "precondition (412). Omit to update without a token check."
+        ),
+    )
     title: str | None = Field(None, max_length=settings.PLAN_TITLE_MAX_LENGTH)
     goal: str | None = Field(None, max_length=settings.PLAN_GOAL_MAX_LENGTH)
     context: str | None = Field(None, max_length=settings.PLAN_CONTEXT_MAX_LENGTH)
@@ -235,6 +248,7 @@ class PlanUpdate(BaseModel):
     @classmethod
     def strip_optional(cls, v: str | None) -> str | None:
         return v.strip() if v else v
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class Plan(PlanCreate):
@@ -243,6 +257,13 @@ class Plan(PlanCreate):
     task_count: int = 0
     created_at: datetime
     updated_at: datetime
+    version: int = Field(
+        default=1,
+        description=(
+            "Concurrency token. Starts at 1 and increments on every successful "
+            "mutation. Send it back as `version` on update to reject stale writes."
+        ),
+    )
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -324,6 +345,19 @@ class TaskCreate(BaseModel):
 
 class TaskUpdate(BaseModel):
     """PATCH model for updating task metadata. State changes go through transition_task."""
+
+    version: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("version", "expected_version"),
+        description=(
+            "Concurrency token for the plain update path: the `version` returned when "
+            "this task was read. If supplied and below the current version, the update "
+            "is rejected as a conflict (409); if above the current version, it is "
+            "rejected as a failed precondition (412). Omit to update without a token "
+            "check. Transitions and claims keep their own required version."
+        ),
+    )
     title: str | None = Field(None, max_length=settings.TASK_TITLE_MAX_LENGTH)
     description: str | None = Field(None, max_length=settings.TASK_DESCRIPTION_MAX_LENGTH)
     priority: TaskPriority | None = None
@@ -355,6 +389,8 @@ class TaskUpdate(BaseModel):
     @classmethod
     def strip_description(cls, v: str | None) -> str | None:
         return v.strip() if v else v
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class Task(BaseModel):

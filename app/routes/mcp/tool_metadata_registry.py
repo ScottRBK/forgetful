@@ -1928,6 +1928,7 @@ def register_plan_tools_metadata(
             "parameters": [
                 {"name": "plan_id", "type": "int", "description": "ID of the plan to update", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+                {"name": "version", "type": "Optional[int]", "description": "Concurrency token: the `version` returned when this plan was read (alias: expected_version). Stale tokens fail with PLAN_VERSION_CONFLICT; tokens above the current version fail with PLAN_PRECONDITION_FAILED. Omit to update without a token check.", "required": False, "default": None, "example": 3},
                 {"name": "title", "type": "Optional[str]", "description": "New plan title", "required": False, "default": None, "example": "Updated plan title"},
                 {"name": "goal", "type": "Optional[str]", "description": "New goal description", "required": False, "default": None, "example": "Revised goal"},
                 {"name": "context", "type": "Optional[str]", "description": "New context", "required": False, "default": None, "example": "Updated constraints"},
@@ -2093,6 +2094,7 @@ def register_task_tools_metadata(
             "parameters": [
                 {"name": "task_id", "type": "int", "description": "ID of the task to update", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+                {"name": "version", "type": "Optional[int]", "description": "Concurrency token for the plain update path: the `version` returned when this task was read (alias: expected_version). Stale tokens fail with TASK_VERSION_CONFLICT; tokens above the current version fail with TASK_PRECONDITION_FAILED. Omit to update without a token check. Transitions and claims keep their own required version.", "required": False, "default": None, "example": 3},
                 {"name": "title", "type": "Optional[str]", "description": "New task title", "required": False, "default": None, "example": "Updated task title"},
                 {"name": "description", "type": "Optional[str]", "description": "New description", "required": False, "default": None, "example": "Updated description"},
                 {"name": "priority", "type": "Optional[str]", "description": "New priority (P0, P1, P2, P3)", "required": False, "default": None, "example": "P0"},

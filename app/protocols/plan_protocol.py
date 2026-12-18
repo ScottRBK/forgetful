@@ -40,6 +40,14 @@ class PlanRepository(Protocol):
 
     async def update_plan(
         self, user_id: UUID, plan_id: int, plan_data: PlanUpdate,
-    ) -> Plan: ...
+    ) -> Plan:
+        """Apply a patch as a compare-and-swap on the current version.
+
+        Implementations increment ``version`` by one on success and never
+        write the caller-supplied token itself. A lost race raises
+        ``ConflictError`` with ``error_code="version_conflict"``; a missing
+        or foreign record raises ``NotFoundError``.
+        """
+        ...
 
     async def delete_plan(self, user_id: UUID, plan_id: int) -> bool: ...

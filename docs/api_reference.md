@@ -2063,7 +2063,10 @@ values return 400. Additional filters are combined with the reference filter.
 
 ### PUT /api/v1/plans/{plan_id}
 
-Update an existing plan.
+Update an existing plan. Send the `version` returned when the plan was read to guard
+the write: a stale token is refused with HTTP 409 (`version_conflict`) and a token above
+the current version with HTTP 412 (`precondition_failed`). Omitting it updates without a
+token check, as before.
 
 **Request Body:** (all fields optional)
 ```json
@@ -2272,7 +2275,11 @@ a Task Plugin is registered. Before-save rejections return 400; unavailable befo
 
 ### PUT /api/v1/tasks/{task_id}
 
-Update task metadata. State changes must go through the transition endpoint.
+Update task metadata. State changes must go through the transition endpoint. Send the
+`version` returned when the task was read to guard this plain update: a stale token is
+refused with HTTP 409 (`version_conflict`) and a token above the current version with
+HTTP 412 (`precondition_failed`). Omitting it updates without a token check, as before.
+Transitions and claims keep their own required version.
 
 **Request Body:** (all fields optional)
 ```json

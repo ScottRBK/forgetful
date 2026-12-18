@@ -8,10 +8,12 @@ from pydantic import TypeAdapter
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import (
+    ConflictError,
     InvalidStateTransitionError,
     NotFoundError,
     PlanPluginStateChangedError,
     PlanPluginUnavailableError,
+    PreconditionFailedError,
 )
 from app.models.activity_models import (
     ActionType,
@@ -196,6 +198,41 @@ class PlanService:
                     f"Valid transitions: {[s.value for s in VALID_PLAN_TRANSITIONS.get(current, set())]}",
                 )
 
+    @staticmethod
+    def _validate_expected_version(
+            expected_version: int | None,
+            existing: Plan,
+    ) -> None:
+        """Reject a stale update against the record's current version.
+
+        Ownership must already have been established by the caller (the
+        user-scoped fetch that returned ``existing``), because the
+        messages below name the current revision. A token below the
+        current version was issued for an earlier revision and the
+        record has moved on: ``ConflictError`` (HTTP 409,
+        ``error_code="version_conflict"``). A token above the current
+        version was never issued for this revision:
+        ``PreconditionFailedError`` (HTTP 412). No token means no check,
+        preserving pre-token callers and the automatic-completion path;
+        the repository compare-and-swap on the freshly read version
+        still closes the in-request race.
+        """
+        if expected_version is None or expected_version == existing.version:
+            return
+        if expected_version < existing.version:
+            raise ConflictError(
+                f"Plan {existing.id} version conflict: expected "
+                f"{expected_version}, current version is {existing.version}. "
+                f"The plan was modified since it was read; re-read and retry.",
+                error_code="version_conflict",
+            )
+        raise PreconditionFailedError(
+            f"Plan {existing.id} precondition failed: supplied version "
+            f"{expected_version} does not match current version "
+            f"{existing.version}.",
+            error_code="precondition_failed",
+        )
+
     async def update_plan(
         self, user_id: UUID, plan_id: int, plan_data: PlanUpdate,
         *, automatic: bool = False,
@@ -210,8 +247,11 @@ class PlanService:
         if existing is None:
             logger.info("plan not found for update", extra={"plan_id": plan_id})
             return PlanUpdateResult(plan=None)
+        expected_version = plan_data.version
+        self._validate_expected_version(expected_version, existing)
         self._validate_transition(existing, plan_data)
         changed_fields = get_changed_fields(input_model=plan_data, existing_model=existing)
+        changed_fields.pop("version", None)
         if not changed_fields:
             logger.info("no changes detected", extra={"plan_id": plan_id})
             return PlanUpdateResult(plan=existing)
@@ -219,8 +259,10 @@ class PlanService:
         plugin = self._plan_plugin
         warnings: list[PluginWarning] = []
         if plugin is not None and plugin.has_before("update"):
+            proposed_updates = plan_data.model_dump(exclude_unset=True, exclude={"version"})
             proposed = PlanCreate.model_validate({
-                **existing.model_dump(), **plan_data.model_dump(exclude_unset=True),
+                **existing.model_dump(include=set(PlanCreate.model_fields)),
+                **proposed_updates,
             })
             try:
                 warnings = await plugin.before_save(PlanWriteRequest(
@@ -247,7 +289,9 @@ class PlanService:
                     "Plan status changed while plan policy was evaluated.",
                 ) from None
             existing = current
+            self._validate_expected_version(expected_version, existing)
             changed_fields = get_changed_fields(input_model=plan_data, existing_model=existing)
+            changed_fields.pop("version", None)
             if not changed_fields:
                 return PlanUpdateResult(plan=existing, plugin_warnings=warnings)
             if automatic and (completion_guard is None or not await completion_guard()):
@@ -256,7 +300,20 @@ class PlanService:
                 )
 
         previous = existing.model_copy(deep=True)
-        updated = await self.plan_repo.update_plan(user_id=user_id, plan_id=plan_id, plan_data=plan_data)
+        try:
+            updated = await self.plan_repo.update_plan(user_id=user_id, plan_id=plan_id, plan_data=plan_data)
+        except ConflictError as exc:
+            # Automatic completion is not atomic by design: two concurrent
+            # completions can both pass policy. If the winner already
+            # completed the plan, the loser's target state is reached, so
+            # return the current plan without dispatching after_save again.
+            # Any other CAS loss keeps propagating.
+            if not automatic or getattr(exc, "error_code", None) != "version_conflict":
+                raise
+            current = await self.plan_repo.get_plan_by_id(user_id=user_id, plan_id=plan_id)
+            if current is None or PlanStatus(current.status) != PlanStatus.COMPLETED:
+                raise
+            return PlanUpdateResult(plan=current, plugin_warnings=warnings)
         logger.info("plan updated", extra={"plan_id": plan_id})
         changes_dict = {
             field: {"old": old, "new": new}
@@ -277,11 +334,14 @@ class PlanService:
             )))
         return PlanUpdateResult(plan=updated, plugin_warnings=warnings)
 
-    async def delete_plan(self, user_id: UUID, plan_id: int) -> PlanDeleteResult:
+    async def delete_plan(
+        self, user_id: UUID, plan_id: int, expected_version: int | None = None,
+    ) -> PlanDeleteResult:
         logger.info("deleting plan", extra={"user_id": str(user_id), "plan_id": plan_id})
         existing = await self.plan_repo.get_plan_by_id(user_id=user_id, plan_id=plan_id)
         if existing is None:
             return PlanDeleteResult(success=False)
+        self._validate_expected_version(expected_version, existing)
         previous = existing.model_copy(deep=True)
         plugin = self._plan_plugin
         warnings: list[PluginWarning] = []

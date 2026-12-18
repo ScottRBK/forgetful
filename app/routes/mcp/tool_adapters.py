@@ -2099,8 +2099,12 @@ class PlanToolAdapters:
         agent_id: str | None = None,
         agent_version: str | None = None,
         agent_model: str | None = None,
+        version: int | None = None,
+        expected_version: int | None = None,
     ):
         from app.models.plan_models import PlanStatus, PlanUpdate
+        if version is None:
+            version = expected_version
         user = await get_user_from_auth(ctx)
         updated_dict = filter_none_values(
             title=title, goal=goal, context=context,
@@ -2115,6 +2119,7 @@ class PlanToolAdapters:
             agent_id=agent_id,
             agent_version=agent_version,
             agent_model=agent_model,
+            version=version,
         )
         plan_data = PlanUpdate(**updated_dict)
         try:
@@ -2127,6 +2132,12 @@ class PlanToolAdapters:
             raise ToolError(f"PLAN_PLUGIN_UNAVAILABLE: {exc}") from None
         except PlanPluginStateChangedError as exc:
             raise ToolError(f"PLAN_PLUGIN_STATE_CHANGED: {exc}") from None
+        except ConflictError as exc:
+            if getattr(exc, "error_code", None) == "version_conflict":
+                raise ToolError(f"PLAN_VERSION_CONFLICT: {exc}") from None
+            raise
+        except PreconditionFailedError as exc:
+            raise ToolError(f"PLAN_PRECONDITION_FAILED: {exc}") from None
         if result.plan is None:
             return None
         return PlanWriteResponse(**result.plan.model_dump(), plugin_warnings=result.plugin_warnings)
@@ -2262,8 +2273,12 @@ class TaskToolAdapters:
         agent_id: str | None = None,
         agent_version: str | None = None,
         agent_model: str | None = None,
+        version: int | None = None,
+        expected_version: int | None = None,
     ):
         from app.models.plan_models import TaskPriority, TaskUpdate
+        if version is None:
+            version = expected_version
         user = await get_user_from_auth(ctx)
         updated_dict = filter_none_values(
             title=title, description=description,
@@ -2277,6 +2292,7 @@ class TaskToolAdapters:
             agent_id=agent_id,
             agent_version=agent_version,
             agent_model=agent_model,
+            version=version,
         )
         task_data = TaskUpdate(**updated_dict)
         try:
@@ -2287,6 +2303,12 @@ class TaskToolAdapters:
             raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
         except WritePluginUnavailableError as exc:
             raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        except ConflictError as exc:
+            if getattr(exc, "error_code", None) == "version_conflict":
+                raise ToolError(f"TASK_VERSION_CONFLICT: {exc}") from None
+            raise
+        except PreconditionFailedError as exc:
+            raise ToolError(f"TASK_PRECONDITION_FAILED: {exc}") from None
         if not write_result:
             return None
         return TaskWriteResponse(

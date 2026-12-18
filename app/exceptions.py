@@ -13,7 +13,16 @@ class BundleReadDeniedError(Exception):
 
 
 class ConflictError(Exception):
-    """Raised when there's a resource conflict (e.g., duplicate key)"""
+    """Raised when there's a resource conflict (e.g., duplicate key)
+
+    ``error_code`` optionally names the conflict kind for transports that
+    surface it (for example ``version_conflict`` for a stale concurrency
+    token, where the same exception type also covers unrelated conflicts).
+    """
+
+    def __init__(self, message: str = "", *, error_code: str | None = None):
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class PreconditionFailedError(Exception):
@@ -21,6 +30,10 @@ class PreconditionFailedError(Exception):
     record's current revision and was never issued for that revision
     (e.g., a version above the current one). Distinct from ConflictError,
     which covers a stale token whose record has since moved on."""
+
+    def __init__(self, message: str = "", *, error_code: str | None = None):
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class InvalidStateTransitionError(Exception):

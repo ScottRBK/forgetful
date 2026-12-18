@@ -14,6 +14,7 @@ from app.exceptions import (
     PlanPluginRejectedError,
     PlanPluginStateChangedError,
     PlanPluginUnavailableError,
+    PreconditionFailedError,
 )
 from app.middleware.auth import get_user_from_request
 from app.models.plan_models import PlanCreate, PlanStatus, PlanUpdate
@@ -161,7 +162,17 @@ def register(mcp: FastMCP):
         except InvalidStateTransitionError as e:
             return JSONResponse({"error": str(e)}, status_code=422)
         except ConflictError as e:
-            return JSONResponse({"error": str(e)}, status_code=409)
+            # Token conflicts carry error_code="version_conflict"; the
+            # pre-existing external_ref conflict keeps its plain shape.
+            body = {"error": str(e)}
+            if getattr(e, "error_code", None):
+                body["error_code"] = e.error_code
+            return JSONResponse(body, status_code=409)
+        except PreconditionFailedError as e:
+            body = {"error": str(e)}
+            if getattr(e, "error_code", None):
+                body["error_code"] = e.error_code
+            return JSONResponse(body, status_code=412)
         except NotFoundError:
             return JSONResponse({"error": "Plan not found"}, status_code=404)
 
@@ -184,13 +195,30 @@ def register(mcp: FastMCP):
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         try:
-            result = await mcp.plan_service.delete_plan(user_id=user.id, plan_id=plan_id)
+            expected_version = parse_int_param(request.query_params, "version")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            result = await mcp.plan_service.delete_plan(
+                user_id=user.id, plan_id=plan_id, expected_version=expected_version,
+            )
         except PlanPluginRejectedError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except PlanPluginUnavailableError as e:
             return JSONResponse({"error": str(e)}, status_code=503)
         except PlanPluginStateChangedError as e:
             return JSONResponse({"error": str(e)}, status_code=409)
+        except ConflictError as e:
+            body = {"error": str(e)}
+            if getattr(e, "error_code", None):
+                body["error_code"] = e.error_code
+            return JSONResponse(body, status_code=409)
+        except PreconditionFailedError as e:
+            body = {"error": str(e)}
+            if getattr(e, "error_code", None):
+                body["error_code"] = e.error_code
+            return JSONResponse(body, status_code=412)
         if not result.success:
             return JSONResponse({"error": "Plan not found"}, status_code=404)
         payload = PlanningDeleteResponse(success=True, plugin_warnings=result.plugin_warnings)
