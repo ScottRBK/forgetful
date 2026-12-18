@@ -57,7 +57,10 @@ from app.repositories.sqlite.sqlite_tables import (
     skill_file_association,
 )
 from app.utils.bundle_validation import safe_bundle_validation
-from app.utils.embedding_helpers import build_skill_embedding_text
+from app.utils.embedding_helpers import (
+    build_skill_embedding_text,
+    generate_query_embedding,
+)
 from app.utils.skill_markdown import format_bundle_skill_markdown
 
 logger = logging.getLogger(__name__)
@@ -509,10 +512,9 @@ class SqliteSkillRepository:
         """
         try:
             query_text = query.strip()
-            embeddings = (
-                await self.embedding_adapter.generate_embedding(
-                    text=query_text,
-                )
+            embeddings = await generate_query_embedding(
+                self.embedding_adapter,
+                text=query_text,
             )
             embedding_bytes = sqlite_vec.serialize_float32(
                 embeddings,
@@ -604,6 +606,7 @@ class SqliteSkillRepository:
                     for s in summaries
                 ]
 
+                # The query instruction is embedding-only; rerankers receive the raw query.
                 ranked = await self.rerank_adapter.rerank(
                     query=query_text,
                     documents=documents,
