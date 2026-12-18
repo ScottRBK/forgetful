@@ -205,6 +205,7 @@ class MemoryToolAdapters:
         code_artifact_ids: list[int] | None = None,
         document_ids: list[int] | None = None,
         file_ids: list[int] | None = None,
+        skill_ids: list[int] | None = None,
         # Provenance tracking fields
         source_repo: str | None = None,
         source_files: list[str] | None = None,
@@ -229,6 +230,8 @@ class MemoryToolAdapters:
             document_ids = [_coerce_int_id(x, "document_ids") for x in document_ids]
         if file_ids is not None:
             file_ids = _coerce_int_ids(file_ids, "file_ids")
+        if skill_ids is not None:
+            skill_ids = _coerce_int_ids(skill_ids, "skill_ids")
 
         memory_data = MemoryCreate(
             title=title,
@@ -241,6 +244,7 @@ class MemoryToolAdapters:
             code_artifact_ids=code_artifact_ids,
             document_ids=document_ids,
             file_ids=file_ids,
+            skill_ids=skill_ids,
             source_repo=source_repo,
             source_files=source_files,
             source_url=source_url,
@@ -286,6 +290,7 @@ class MemoryToolAdapters:
             code_artifact_ids=memory.code_artifact_ids,
             document_ids=memory.document_ids,
             file_ids=memory.file_ids,
+            skill_ids=memory.skill_ids,
             similar_memories=similar_memories,
             obsolete_matches=obsolete_matches,
             plugin_warnings=write_result.plugin_warnings,
@@ -374,6 +379,7 @@ class MemoryToolAdapters:
         code_artifact_ids: list[int] | None = None,
         document_ids: list[int] | None = None,
         file_ids: list[int] | None = None,
+        skill_ids: list[int] | None = None,
         # Provenance tracking fields
         source_repo: str | None = None,
         source_files: list[str] | None = None,
@@ -406,6 +412,8 @@ class MemoryToolAdapters:
             document_ids = [_coerce_int_id(x, "document_ids") for x in document_ids]
         if file_ids is not None:
             file_ids = _coerce_int_ids(file_ids, "file_ids")
+        if skill_ids is not None:
+            skill_ids = _coerce_int_ids(skill_ids, "skill_ids")
 
         updated_dict = filter_none_values(
             title=title,
@@ -418,6 +426,7 @@ class MemoryToolAdapters:
             code_artifact_ids=code_artifact_ids,
             document_ids=document_ids,
             file_ids=file_ids,
+            skill_ids=skill_ids,
             source_repo=source_repo,
             source_files=source_files,
             source_url=source_url,
