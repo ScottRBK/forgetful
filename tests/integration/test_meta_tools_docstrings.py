@@ -7,6 +7,7 @@ feature-flagged tool sections only appear when their flags are enabled.
 
 from unittest.mock import patch
 
+from app.models.plan_models import VALID_TASK_TRANSITIONS
 from app.routes.mcp.meta_tools import (
     _build_category_list,
     _build_discover_docstring,
@@ -15,8 +16,11 @@ from app.routes.mcp.meta_tools import (
     _get_mcp_descriptor_mode,
     build_tool_documentation,
 )
-from app.routes.mcp.tool_adapters import create_plan_adapters
-from app.routes.mcp.tool_metadata_registry import register_plan_tools_metadata
+from app.routes.mcp.tool_adapters import create_plan_adapters, create_task_adapters
+from app.routes.mcp.tool_metadata_registry import (
+    register_plan_tools_metadata,
+    register_task_tools_metadata,
+)
 from app.routes.mcp.tool_registry import ToolRegistry
 
 
@@ -38,6 +42,44 @@ def test_plan_status_documentation_uses_archived():
         for description in (status["description"], schema_status["description"]):
             assert "(draft, active, completed, archived)" in description, name
         assert "abandoned" not in str(doc), name
+
+
+def _task_tool_docs(*names: str) -> dict:
+    registry = ToolRegistry()
+    # Documentation generation does not invoke adapters or require services.
+    register_task_tools_metadata(registry, create_task_adapters(None, None))
+    return {name: build_tool_documentation(registry, set(names), name) for name in names}
+
+
+def test_transition_task_documentation_lists_the_enforced_transitions():
+    """The transitions an agent reads must be the ones the service enforces."""
+    description = _task_tool_docs("transition_task")["transition_task"]["description"]
+
+    listed = description.split("Allowed transitions: ")[1].split(". ")[0]
+    documented = {}
+    for entry in listed.split("; "):
+        state, targets = entry.split(" -> ")
+        documented[state] = set(targets.split(", "))
+
+    enforced = {
+        state.value: {target.value for target in targets}
+        for state, targets in VALID_TASK_TRANSITIONS.items()
+    }
+    assert documented == enforced
+
+
+def test_task_documentation_states_what_blocks_doing_and_done():
+    """Agents should learn the criteria and dependency rules before a refused call."""
+    docs = _task_tool_docs("transition_task", "add_criterion", "verify_criterion")
+
+    transition = docs["transition_task"]["description"]
+    assert "doing is refused until every dependency of the task is done" in transition
+    assert "done is refused until every acceptance criterion is marked met" in transition
+    assert "a task with no criteria can go to done" in transition
+    for name in ("add_criterion", "verify_criterion"):
+        description = docs[name]["description"]
+        assert "transition_task" in description, name
+        assert "done" in description, name
 
 
 class TestBuildCategoryList:
