@@ -22,6 +22,7 @@ from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
     CodeArtifactSummary,
+    CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
 from app.models.write_plugin_models import (
@@ -328,6 +329,17 @@ class CodeArtifactService:
                 },
             )
         return items, total
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            artifact_ids: list[int],
+    ) -> list[CodeArtifactTitleEntry]:
+        """Resolve code artifact ids to titles, omitting ids the caller cannot read."""
+        return await self.artifact_repo.list_titles_by_ids(
+            user_id=user_id,
+            artifact_ids=artifact_ids,
+        )
 
     async def update_code_artifact(
         self,

@@ -10,6 +10,7 @@ from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
     CodeArtifactSummary,
+    CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
 
@@ -88,6 +89,17 @@ class CodeArtifactRepository(Protocol):
         offset: int,
     ) -> tuple[list[CodeArtifactSummary], int]:
         """Return a bounded summary page and the full matching count."""
+        ...
+
+    async def list_titles_by_ids(
+        self,
+        user_id: UUID,
+        artifact_ids: list[int],
+    ) -> list[CodeArtifactTitleEntry]:
+        """Return id and title for the caller-owned code artifacts among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
         ...
 
     async def update_code_artifact(

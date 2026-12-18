@@ -11,6 +11,7 @@ from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
@@ -222,6 +223,31 @@ class PostgresDocumentRepository:
             )
             result = await session.execute(stmt)
             return [DocumentSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """Return id and title for the caller-owned documents among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        if not document_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(DocumentsTable.id, DocumentsTable.title).where(
+                    DocumentsTable.user_id == user_id,
+                    DocumentsTable.id.in_(document_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            DocumentTitleEntry(id=document_id, title=by_id[document_id])
+            for document_id in document_ids
+            if document_id in by_id
+        ]
 
     async def update_document(
         self,

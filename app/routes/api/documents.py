@@ -21,7 +21,7 @@ from app.models.document_models import (
     DocumentUpdate,
 )
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_path_int
 from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     DocumentDeleteResponse,
@@ -85,6 +85,32 @@ def register(mcp: FastMCP):
             "total": total,
             "limit": limit,
             "offset": offset,
+        })
+
+    @mcp.custom_route("/api/v1/documents/resolve", methods=["GET"])
+    async def resolve_documents(request: Request) -> JSONResponse:
+        """Resolve document IDs to titles.
+
+        Registered before /api/v1/documents/{document_id} so the literal path wins.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            document_ids = parse_int_list_param(request.query_params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if document_ids is None:
+            return JSONResponse({"error": "ids query param is required"}, status_code=400)
+
+        entries = await mcp.document_service.list_titles_by_ids(
+            user_id=user.id,
+            document_ids=document_ids,
+        )
+        return JSONResponse({
+            "documents": [entry.model_dump(mode="json") for entry in entries],
         })
 
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["GET"])

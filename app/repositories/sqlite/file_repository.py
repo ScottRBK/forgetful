@@ -8,7 +8,13 @@ from sqlalchemy import func, or_, select
 
 from app.config.logging_config import logging
 from app.exceptions import NotFoundError
-from app.models.file_models import File, FileCreate, FileSummary, FileUpdate
+from app.models.file_models import (
+    File,
+    FileCreate,
+    FileSummary,
+    FileTitleEntry,
+    FileUpdate,
+)
 from app.repositories.sqlite.project_reference import ensure_project_owned
 from app.repositories.sqlite.resource_rows import build_file_row, file_model
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
@@ -221,6 +227,32 @@ class SqliteFileRepository:
             )
             result = await session.execute(stmt)
             return [FileSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """Return id and title for the caller-owned files among these ids.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field. Ids that are missing or owned by another user are omitted.
+        """
+        if not file_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(FilesTable.id, FilesTable.filename).where(
+                    FilesTable.user_id == str(user_id),
+                    FilesTable.id.in_(file_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            FileTitleEntry(id=file_id, title=by_id[file_id])
+            for file_id in file_ids
+            if file_id in by_id
+        ]
 
     async def update_file(
         self,
