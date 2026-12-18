@@ -1327,8 +1327,11 @@ ENFORCE_ENV_OVERWRITE=true
 - **Description**: Accept writes on the REST API and report that on `GET /.well-known`
 - **Values**: `true`, `false`
 - **Note**: While it is `false`, every REST write is refused with HTTP 403 and
-  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so a
-  refused request writes no row, runs no write plugin and records no activity. Reads keep working.
+  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so the
+  refused request itself writes no row, runs no write plugin and records no activity. Reads keep
+  working, including their telemetry: with `ACTIVITY_TRACK_READS` enabled, a search still records
+  a queried activity event and a single-memory read records a read event. The flag prevents
+  content mutation over REST; it is not a guarantee of an untouched database.
   The flag gates the REST routes only and is not a security boundary: `/mcp` is served on the
   same HTTP listener and is not gated, so with authentication disabled anyone who can reach the
   server can still write through MCP. MCP tool calls and the CLI are exempt by design. Operators
