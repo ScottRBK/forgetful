@@ -427,6 +427,12 @@ class MemoryService:
             "user_id": user_id,
         })
 
+        # Validate before the lookup so a bad reason yields one field-naming
+        # message on every surface instead of a not-found error masking it
+        # (or, on SQLite, the value being silently stored/coerced).
+        if not isinstance(reason, str):
+            raise ValueError("reason: must be a string")
+
         # Get memory before marking obsolete for snapshot
         memory = await self.memory_repo.get_memory_by_id(
             memory_id=memory_id,
