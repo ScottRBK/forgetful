@@ -406,6 +406,10 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except NotFoundError:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
 
         if not result.success:
             return JSONResponse({"error": "Memory not found"}, status_code=404)

@@ -262,6 +262,7 @@ class Settings(BaseSettings):
     # Prevents clients from requesting an unbounded number of nodes in a single
     # response while staying configurable for larger graphs (see issue #23).
     MAX_GRAPH_LIMIT: int = Field(default=2000, ge=1)  # Upper bound for ?limit and ?max_nodes query params
+    GRAPH_COLLECTION_LIMIT: int = Field(default=2000, ge=1)  # Per-type bound for non-memory graph collections (entities, projects, documents, code artifacts, files, skills, plans, tasks); ?unbounded=true opts out
 
     # Search Configuration
     EMBEDDING_PROVIDER: str = "FastEmbed" # FastEmbed | Azure | Google | OpenAI | Ollama
