@@ -298,6 +298,8 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=503)
         except ValidationError:
             return JSONResponse({"error": "Invalid memory write candidate"}, status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         memory = write_result.memory
         similar_memories = write_result.similar_memories
         obsolete_matches = await mcp.memory_service.find_obsolete_matches(
@@ -313,6 +315,7 @@ def register(mcp: FastMCP):
             code_artifact_ids=memory.code_artifact_ids,
             document_ids=memory.document_ids,
             file_ids=memory.file_ids,
+            skill_ids=memory.skill_ids,
             similar_memories=similar_memories,
             obsolete_matches=obsolete_matches,
             plugin_warnings=write_result.plugin_warnings,
@@ -356,6 +359,8 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=503)
         except ValidationError:
             return JSONResponse({"error": "Invalid memory write candidate"}, status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
 
