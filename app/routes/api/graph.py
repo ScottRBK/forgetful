@@ -58,6 +58,11 @@ def register(mcp: FastMCP):
             offset: Number of memories to skip for pagination (default 0)
             sort_by: Sort field - created_at, updated_at, importance (default created_at)
             sort_order: Sort direction - asc, desc (default desc)
+            unbounded: "true" returns every non-memory collection in full,
+                       preserving the pre-bound behaviour. Default false caps
+                       each non-memory collection at GRAPH_COLLECTION_LIMIT;
+                       meta.collection_limits reports per-type totals, the
+                       mode, and whether anything was truncated either way.
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -73,6 +78,10 @@ def register(mcp: FastMCP):
         # Opt-in only, matching the include_entities convention: anything other than
         # an explicit "true" keeps the page-scoped edge rule that shipped before.
         cross_page_edges = params.get("cross_page_edges", "false").lower() == "true"
+        collection_mode = (
+            "unbounded" if params.get("unbounded", "false").lower() == "true" else "bounded"
+        )
+        collection_limit = settings.GRAPH_COLLECTION_LIMIT
 
         # Parse node_types parameter (new approach)
         available_types = _resolve_available_node_types()
@@ -190,6 +199,31 @@ def register(mcp: FastMCP):
         seen_task_ids = set()
         memories = []  # Store for edge building
 
+        # Per-type totals for the bounded-collection report in meta. Returned
+        # counts stay in the existing *_count keys; totals here are the full
+        # filtered counts, so truncated types are visible to the caller.
+        collection_totals: dict[str, int] = {}
+        collection_returned: dict[str, int] = {}
+
+        async def _collect_page(fetch_page) -> tuple[list, int]:
+            """Fetch one collection through its (items, total) page method.
+
+            Bounded mode takes the first configured page. Unbounded mode
+            pages with the configured bound as page size until the total
+            is collected, preserving the previous full-result behaviour.
+            """
+            if collection_mode == "bounded":
+                return await fetch_page(limit=collection_limit, offset=0)
+            items: list = []
+            offset = 0
+            total = 0
+            while True:
+                batch, total = await fetch_page(limit=collection_limit, offset=offset)
+                items.extend(batch)
+                offset += len(batch)
+                if len(items) >= total or not batch:
+                    return items, total
+
         # Get memories with pagination
         total_memory_count = 0
         if include_memories:
@@ -201,6 +235,8 @@ def register(mcp: FastMCP):
                 sort_by=sort_by,
                 sort_order=sort_order,
             )
+
+            collection_totals["memory"] = total_memory_count
 
             # Add memory nodes
             for memory in memories:
@@ -266,11 +302,13 @@ def register(mcp: FastMCP):
         # Add entity nodes and edges if requested
         seen_entity_ids = set()
         if include_entities:
-            # Get all entities (no pagination limit for graph visualization)
-            entities, _ = await mcp.entity_service.list_entities(
-                user_id=user.id,
-                limit=10000,  # High limit to get all entities for graph
+            entities, entity_total = await _collect_page(
+                lambda limit, offset: mcp.entity_service.list_entities(
+                    user_id=user.id, limit=limit, offset=offset,
+                ),
             )
+            collection_totals["entity"] = entity_total
+            collection_returned["entity"] = len(entities)
 
             for entity in entities:
                 seen_entity_ids.add(entity.id)
@@ -337,9 +375,13 @@ def register(mcp: FastMCP):
         # Add project nodes
         projects = []
         if include_projects:
-            projects = await mcp.project_service.list_projects(
-                user_id=user.id,
+            projects, project_total = await _collect_page(
+                lambda limit, offset: mcp.project_service.list_projects_page(
+                    user_id=user.id, limit=limit, offset=offset,
+                ),
             )
+            collection_totals["project"] = project_total
+            collection_returned["project"] = len(projects)
 
             for project in projects:
                 seen_project_ids.add(project.id)
@@ -359,10 +401,14 @@ def register(mcp: FastMCP):
         # Add document nodes
         documents = []
         if include_documents:
-            documents = await mcp.document_service.list_documents(
-                user_id=user.id,
-                project_id=scoped_project_id,
+            documents, document_total = await _collect_page(
+                lambda limit, offset: mcp.document_service.list_documents_page(
+                    user_id=user.id, project_id=scoped_project_id,
+                    limit=limit, offset=offset,
+                ),
             )
+            collection_totals["document"] = document_total
+            collection_returned["document"] = len(documents)
 
             for document in documents:
                 seen_document_ids.add(document.id)
@@ -383,10 +429,14 @@ def register(mcp: FastMCP):
         # Add code artifact nodes
         code_artifacts = []
         if include_code_artifacts:
-            code_artifacts = await mcp.code_artifact_service.list_code_artifacts(
-                user_id=user.id,
-                project_id=scoped_project_id,
+            code_artifacts, artifact_total = await _collect_page(
+                lambda limit, offset: mcp.code_artifact_service.list_code_artifacts_page(
+                    user_id=user.id, project_id=scoped_project_id,
+                    limit=limit, offset=offset,
+                ),
             )
+            collection_totals["code_artifact"] = artifact_total
+            collection_returned["code_artifact"] = len(code_artifacts)
 
             for artifact in code_artifacts:
                 seen_code_artifact_ids.add(artifact.id)
@@ -407,10 +457,14 @@ def register(mcp: FastMCP):
         # Add file nodes
         files = []
         if include_files and getattr(mcp, "file_service", None):
-            files = await mcp.file_service.list_files(
-                user_id=user.id,
-                project_id=scoped_project_id,
+            files, file_total = await _collect_page(
+                lambda limit, offset: mcp.file_service.list_files_page(
+                    user_id=user.id, project_id=scoped_project_id,
+                    limit=limit, offset=offset,
+                ),
             )
+            collection_totals["file"] = file_total
+            collection_returned["file"] = len(files)
 
             for file_summary in files:
                 seen_file_ids.add(file_summary.id)
@@ -433,10 +487,14 @@ def register(mcp: FastMCP):
         # Add skill nodes
         skills = []
         if include_skills and getattr(mcp, "skill_service", None):
-            skills = await mcp.skill_service.list_skills(
-                user_id=user.id,
-                project_id=scoped_project_id,
+            skills, skill_total = await _collect_page(
+                lambda limit, offset: mcp.skill_service.list_skills_page(
+                    user_id=user.id, project_id=scoped_project_id,
+                    limit=limit, offset=offset,
+                ),
             )
+            collection_totals["skill"] = skill_total
+            collection_returned["skill"] = len(skills)
 
             for skill_summary in skills:
                 seen_skill_ids.add(skill_summary.id)
@@ -458,9 +516,14 @@ def register(mcp: FastMCP):
         # Add plan nodes
         plans = []
         if include_plans and getattr(mcp, "plan_service", None):
-            plans = await mcp.plan_service.list_plans(
-                user_id=user.id, project_id=scoped_project_id,
+            plans, plan_total = await _collect_page(
+                lambda limit, offset: mcp.plan_service.list_plans_page(
+                    user_id=user.id, project_id=scoped_project_id,
+                    limit=limit, offset=offset,
+                ),
             )
+            collection_totals["plan"] = plan_total
+            collection_returned["plan"] = len(plans)
             for plan_summary in plans:
                 seen_plan_ids.add(plan_summary.id)
                 nodes.append({
@@ -493,9 +556,18 @@ def register(mcp: FastMCP):
                 task_filter = sorted(plan.id for plan in project_plans)
             else:
                 task_filter = None
-            tasks = await mcp.task_service.list_tasks_for_user(
+            all_tasks = await mcp.task_service.list_tasks_for_user(
                 user_id=user.id, plan_ids=task_filter,
             )
+            # No multi-plan page method exists; the scoped set is fetched
+            # server-side and the configured bound applies to the response,
+            # with the full scoped count reported in meta totals.
+            collection_totals["task"] = len(all_tasks)
+            tasks = (
+                all_tasks[:collection_limit]
+                if collection_mode == "bounded" else all_tasks
+            )
+            collection_returned["task"] = len(tasks)
             for task_summary in tasks:
                 seen_task_ids.add(task_summary.id)
                 nodes.append({
@@ -785,6 +857,13 @@ def register(mcp: FastMCP):
         # Calculate memory count for pagination metadata
         memory_count = len([n for n in nodes if n["type"] == "memory"])
 
+        truncated_types = sorted(
+            node_type
+            for node_type, total in collection_totals.items()
+            if node_type != "memory"
+            and collection_returned.get(node_type, 0) < total
+        )
+
         return JSONResponse({
             "nodes": nodes,
             "edges": edges,
@@ -822,6 +901,15 @@ def register(mcp: FastMCP):
                 "task_count": len([n for n in nodes if n["type"] == "task"]),
                 "plan_project_count": plan_project_count,
                 "plan_task_count": plan_task_count,
+                "collection_limits": {
+                    "mode": collection_mode,
+                    "limit_per_type": (
+                        collection_limit if collection_mode == "bounded" else None
+                    ),
+                    "truncated": bool(truncated_types),
+                    "truncated_types": truncated_types,
+                    "totals": collection_totals,
+                },
             },
         })
 

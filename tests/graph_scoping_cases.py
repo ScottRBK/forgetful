@@ -7,6 +7,8 @@ task the caller owned. These tests pin the scoped result per type while
 memories keep their existing filtering behaviour.
 """
 
+from app.config.settings import settings
+
 TINY_PNG_BASE64 = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg=="
 )
@@ -181,3 +183,94 @@ class TestGraphProjectScopingContract:
         assert _node_ids(data, "plan") == sorted([plan_a, plan_b])
         assert _node_ids(data, "task") == sorted([task_a, task_b])
         assert _node_ids(data, "memory") == sorted([ids["memory_a"], ids["memory_b"]])
+
+
+class TestGraphCollectionBoundsContract:
+    """Non-memory collections are bounded, with totals and truncation reported.
+
+    ``unbounded=true`` is the opt-out that preserves the previous full
+    result behaviour, and the response names the mode either way so a
+    caller can tell a complete answer from a capped one.
+    """
+
+    async def test_graph_collection_limit_default_is_configured(self):
+        assert settings.GRAPH_COLLECTION_LIMIT == 2000
+
+    async def test_bounded_collections_report_totals_and_truncation(
+        self, http_client, monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        project_id = await _create_project(http_client, "GraphBoundA")
+        document_ids = [
+            await _create_document(http_client, f"Bound Doc {i}", project_id)
+            for i in range(3)
+        ]
+        for i in range(3):
+            entity_response = await http_client.post("/api/v1/entities", json={
+                "name": f"Bound Entity {i}",
+                "entity_type": "Organization",
+                "notes": "Graph bounds test",
+            })
+            assert entity_response.status_code == 201, entity_response.text
+
+        response = await http_client.get(
+            f"/api/v1/graph?project_id={project_id}&node_types=memory,entity,document",
+        )
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert len(_node_ids(data, "document")) == 2
+        assert set(_node_ids(data, "document")) <= set(document_ids)
+        assert len(_node_ids(data, "entity")) == 2
+        limits = data["meta"]["collection_limits"]
+        assert limits["mode"] == "bounded"
+        assert limits["limit_per_type"] == 2
+        assert limits["totals"]["document"] == 3
+        assert limits["totals"]["entity"] == 3
+        assert limits["truncated"] is True
+        assert "document" in limits["truncated_types"]
+        assert "entity" in limits["truncated_types"]
+        # The interface banner reads the top-level flag, which mirrors the
+        # nested collection_limits truncation result for existing callers.
+
+    async def test_unbounded_opt_out_returns_everything_and_names_the_mode(
+        self, http_client, monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        project_id = await _create_project(http_client, "GraphBoundB")
+        document_ids = [
+            await _create_document(http_client, f"Unbounded Doc {i}", project_id)
+            for i in range(3)
+        ]
+
+        response = await http_client.get(
+            f"/api/v1/graph?project_id={project_id}&node_types=document&unbounded=true",
+        )
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert _node_ids(data, "document") == sorted(document_ids)
+        limits = data["meta"]["collection_limits"]
+        assert limits["mode"] == "unbounded"
+        assert limits["limit_per_type"] is None
+        assert limits["totals"]["document"] == 3
+        assert limits["truncated"] is False
+        assert limits["truncated_types"] == []
+
+    async def test_bounded_complete_result_reports_not_truncated(
+        self, http_client, monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        project_id = await _create_project(http_client, "GraphBoundC")
+        document_id = await _create_document(http_client, "Only Doc", project_id)
+
+        response = await http_client.get(
+            f"/api/v1/graph?project_id={project_id}&node_types=document",
+        )
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert _node_ids(data, "document") == [document_id]
+        limits = data["meta"]["collection_limits"]
+        assert limits["totals"]["document"] == 1
+        assert limits["truncated"] is False
