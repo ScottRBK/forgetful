@@ -389,7 +389,12 @@ def register(mcp: FastMCP):
         try:
             body = await request.body()
             obsolete = MemoryObsoleteRequest.model_validate_json(body or b"{}", strict=True)
-        except ValidationError:
+        except ValidationError as exc:
+            # A bad reason gets the service's field-naming message verbatim,
+            # so REST and the agent interface answer identically. Every
+            # other malformed body keeps the generic message.
+            if any(error.get("loc") == ("reason",) for error in exc.errors()):
+                return JSONResponse({"error": "reason: must be a string"}, status_code=400)
             return JSONResponse({
                 "error": "Invalid obsolete request: expected a JSON object with a string reason "
                          "and an integer or null superseded_by",
