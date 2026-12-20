@@ -281,17 +281,22 @@ async def test_rest_delete_rejects_invalid_body_without_mutation(plugin_app):
     created = await http.post("/api/v1/memories", json=data().model_dump(exclude_unset=True))
     path = f"/api/v1/memories/{created.json()['id']}"
 
-    for body in (
-        '{"reason": 123}', '{"superseded_by": "SECRET"}',
-        '{"superseded_by": true}', '{"superseded_by": 1.5}',
-        "[]", '{"reason":',
+    for body, expected_error in (
+        # A bad reason gets the same field-naming message as the service and
+        # the agent interface; every other malformed body keeps the generic one.
+        ('{"reason": 123}', "reason: must be a string"),
+        ('{"superseded_by": "SECRET"}', "Invalid obsolete request"),
+        ('{"superseded_by": true}', "Invalid obsolete request"),
+        ('{"superseded_by": 1.5}', "Invalid obsolete request"),
+        ("[]", "Invalid obsolete request"),
+        ('{"reason":', "Invalid obsolete request"),
     ):
         response = await http.request(
             "DELETE", path, content=body, headers={"content-type": "application/json"},
         )
 
         assert response.status_code == 400
-        assert response.json()["error"].startswith("Invalid obsolete request")
+        assert response.json()["error"].startswith(expected_error)
         assert "SECRET" not in response.text
         saved = (await http.get(path)).json()
         assert saved["is_obsolete"] is False
