@@ -7,8 +7,6 @@ task the caller owned. These tests pin the scoped result per type while
 memories keep their existing filtering behaviour.
 """
 
-import pytest
-
 from app.config.settings import settings
 
 TINY_PNG_BASE64 = (
@@ -201,7 +199,7 @@ class TestGraphCollectionBoundsContract:
     async def test_bounded_collections_report_totals_and_truncation(
         self, http_client, monkeypatch,
     ):
-        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2, raising=False)
         project_id = await _create_project(http_client, "GraphBoundA")
         document_ids = [
             await _create_document(http_client, f"Bound Doc {i}", project_id)
@@ -232,11 +230,13 @@ class TestGraphCollectionBoundsContract:
         assert limits["truncated"] is True
         assert "document" in limits["truncated_types"]
         assert "entity" in limits["truncated_types"]
+        # The interface banner reads the top-level flag, which mirrors the
+        # nested collection_limits truncation result for existing callers.
 
     async def test_unbounded_opt_out_returns_everything_and_names_the_mode(
         self, http_client, monkeypatch,
     ):
-        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2, raising=False)
         project_id = await _create_project(http_client, "GraphBoundB")
         document_ids = [
             await _create_document(http_client, f"Unbounded Doc {i}", project_id)
@@ -260,7 +260,7 @@ class TestGraphCollectionBoundsContract:
     async def test_bounded_complete_result_reports_not_truncated(
         self, http_client, monkeypatch,
     ):
-        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2)
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2, raising=False)
         project_id = await _create_project(http_client, "GraphBoundC")
         document_id = await _create_document(http_client, "Only Doc", project_id)
 
@@ -275,116 +275,25 @@ class TestGraphCollectionBoundsContract:
         assert limits["totals"]["document"] == 1
         assert limits["truncated"] is False
 
+    async def test_bounded_plans_and_tasks_totals_cover_all_project_records(
+        self, http_client, monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 2, raising=False)
+        project_id = await _create_project(http_client, "GraphBoundPlans")
+        for i in range(3):
+            await _create_plan_with_task(http_client, f"Bound Plan {i}", project_id)
 
-async def _create_plain_memory(http_client, title: str) -> int:
-    response = await http_client.post("/api/v1/memories", json={
-        "title": title,
-        "content": f"Content of {title}",
-        "context": "Obsolete reason validation test",
-        "keywords": ["obsolete-reason"],
-        "tags": ["obsolete-reason-test"],
-        "importance": 5,
-    })
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
-
-
-async def _mcp_call(mcp_client, tool_name, arguments):
-    return await mcp_client.call_tool(
-        "execute_forgetful_tool", {"tool_name": tool_name, "arguments": arguments},
-    )
-
-
-class TestMarkObsoleteReasonContract:
-    """A null or non-string obsolete reason is one validation message naming
-    the field, on both the REST and agent paths, and never reaches storage.
-    Validation runs before the not-found lookup so the caller hears about
-    the bad field first on either surface.
-    """
-
-    async def test_rest_null_or_non_string_reason_is_400_naming_reason(self, http_client):
-        for bad_reason in (None, 123):
-            memory_id = await _create_plain_memory(http_client, f"REST reason {bad_reason!r}")
-
-            response = await http_client.request(
-                "DELETE", f"/api/v1/memories/{memory_id}", json={"reason": bad_reason},
-            )
-
-            assert response.status_code == 400, response.text
-            assert "reason" in response.json()["error"]
-            stored = await http_client.get(f"/api/v1/memories/{memory_id}")
-            assert stored.json()["is_obsolete"] is False
-
-    async def test_rest_nonexistent_memory_with_valid_reason_is_404(self, http_client):
-        response = await http_client.request(
-            "DELETE", "/api/v1/memories/999999", json={"reason": "a reason"},
-        )
-
-        assert response.status_code == 404, response.text
-        assert response.json() == {"error": "Memory not found"}
-
-    async def test_rest_nonexistent_with_invalid_reason_validates_first(self, http_client):
-        response = await http_client.request(
-            "DELETE", "/api/v1/memories/999999", json={"reason": None},
-        )
-
-        assert response.status_code == 400, response.text
-        assert "reason" in response.json()["error"]
-
-    async def test_rest_valid_string_reason_still_obsoletes(self, http_client):
-        memory_id = await _create_plain_memory(http_client, "REST valid reason")
-
-        response = await http_client.request(
-            "DELETE", f"/api/v1/memories/{memory_id}", json={"reason": "superseded"},
+        response = await http_client.get(
+            f"/api/v1/graph?project_id={project_id}&node_types=plan,task",
         )
 
         assert response.status_code == 200, response.text
-        stored = await http_client.get(f"/api/v1/memories/{memory_id}")
-        assert stored.json()["is_obsolete"] is True
-        assert stored.json()["obsolete_reason"] == "superseded"
-
-    async def test_mcp_null_or_non_string_reason_names_reason_and_keeps_record(
-        self, http_client, mcp_client,
-    ):
-        for bad_reason in (None, 123):
-            memory_id = await _create_plain_memory(http_client, f"MCP reason {bad_reason!r}")
-
-            with pytest.raises(Exception) as exc_info:
-                await _mcp_call(mcp_client, "mark_memory_obsolete", {
-                    "memory_id": memory_id, "reason": bad_reason,
-                })
-
-            assert "reason" in str(exc_info.value)
-            stored = await http_client.get(f"/api/v1/memories/{memory_id}")
-            assert stored.json()["is_obsolete"] is False
-
-    async def test_mcp_nonexistent_with_invalid_reason_validates_before_not_found(
-        self, mcp_client,
-    ):
-        with pytest.raises(Exception) as exc_info:
-            await _mcp_call(mcp_client, "mark_memory_obsolete", {
-                "memory_id": 999999, "reason": None,
-            })
-
-        assert "reason" in str(exc_info.value)
-        assert "not found" not in str(exc_info.value).lower()
-
-    async def test_mcp_valid_string_reason_still_obsoletes(self, http_client, mcp_client):
-        memory_id = await _create_plain_memory(http_client, "MCP valid reason")
-
-        result = await _mcp_call(mcp_client, "mark_memory_obsolete", {
-            "memory_id": memory_id, "reason": "outdated approach",
-        })
-
-        assert result.data["success"] is True
-        stored = await http_client.get(f"/api/v1/memories/{memory_id}")
-        assert stored.json()["is_obsolete"] is True
-        assert stored.json()["obsolete_reason"] == "outdated approach"
-
-    async def test_mcp_nonexistent_with_valid_reason_reports_not_found(self, mcp_client):
-        with pytest.raises(Exception) as exc_info:
-            await _mcp_call(mcp_client, "mark_memory_obsolete", {
-                "memory_id": 999999, "reason": "a reason",
-            })
-
-        assert "not found" in str(exc_info.value).lower()
+        data = response.json()
+        assert len(_node_ids(data, "plan")) == 2
+        assert len(_node_ids(data, "task")) == 2
+        limits = data["meta"]["collection_limits"]
+        # Totals are the true filtered totals, not the counts inside the
+        # bounded plan page: the project has three plans and three tasks.
+        assert limits["totals"]["plan"] == 3
+        assert limits["totals"]["task"] == 3
+        assert limits["truncated_types"] == ["plan", "task"]

@@ -546,9 +546,22 @@ def register(mcp: FastMCP):
         if include_tasks and getattr(mcp, "task_service", None):
             # Scope tasks to the returned plans when plans are requested. With a
             # project filter but no plan nodes, derive the plan ids for that
-            # project instead, so tasks stay project-scoped either way.
+            # project instead, so tasks stay project-scoped either way. When
+            # the bounded plan page was truncated, derive every in-scope plan
+            # id so the reported task total is the true filtered total, not
+            # just the tasks inside the returned plan page.
             if include_plans:
-                task_filter = sorted(seen_plan_ids)
+                plans_truncated = (
+                    collection_mode == "bounded"
+                    and collection_totals.get("plan", len(plans)) > len(plans)
+                )
+                if plans_truncated and getattr(mcp, "plan_service", None):
+                    all_plans = await mcp.plan_service.list_plans(
+                        user_id=user.id, project_id=scoped_project_id,
+                    )
+                    task_filter = sorted(plan.id for plan in all_plans)
+                else:
+                    task_filter = sorted(seen_plan_ids)
             elif scoped_project_id is not None:
                 project_plans = await mcp.plan_service.list_plans(
                     user_id=user.id, project_id=scoped_project_id,

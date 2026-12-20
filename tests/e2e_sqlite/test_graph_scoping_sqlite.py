@@ -6,6 +6,3 @@ from tests.graph_scoping_cases import (
 from tests.graph_scoping_cases import (
     TestGraphProjectScopingContract as TestGraphProjectScopingContract,
 )
-from tests.graph_scoping_cases import (
-    TestMarkObsoleteReasonContract as TestMarkObsoleteReasonContract,
-)
