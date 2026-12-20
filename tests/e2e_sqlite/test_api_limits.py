@@ -57,6 +57,24 @@ async def test_published_memory_limits_match_rest_validation(http_client):
 
 
 @pytest.mark.asyncio
+async def test_long_memory_content_error_states_its_length(http_client):
+    # Arrange
+    content = (await published_limits(http_client))["memory"]["content"]["max_length"]
+    length = content + 409
+
+    # Act
+    response = await http_client.post(
+        "/api/v1/memories", json={**MEMORY, "content": "x" * length},
+    )
+
+    # Assert: a client cannot count characters, so the error states the length.
+    assert response.status_code == 400, response.text[:300]
+    [error] = response.json()["error"]
+    assert error["msg"] == f"String should have at most {content} characters (got {length})"
+    assert error["ctx"] == {"max_length": content}
+
+
+@pytest.mark.asyncio
 async def test_published_document_limit_matches_rest_validation(http_client):
     # Arrange
     title = (await published_limits(http_client))["document"]["title"]["max_length"]

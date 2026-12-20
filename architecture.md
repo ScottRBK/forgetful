@@ -1,6 +1,6 @@
 # Forgetful architecture
 
-Reviewable, agent-authored overview, checked against source on 2026-10-08, with boundary changes checked on 2026-10-17 and Memory Plugin phases on 2026-10-19.
+Reviewable, agent-authored overview, checked against source on 2026-10-08, with boundary changes checked on 2026-10-17, Memory Plugin phases on 2026-10-19, and ACP sessions and scope enforcement on 2026-12-09.
 This is a selective interpretation, not an exhaustive dependency inventory.
 The component groupings below are inferred for readability; the described execution paths
 and wiring were verified against source. Line numbers are inspection starting points and may drift.
@@ -32,10 +32,22 @@ flowchart TD
     EntityWritePlugin --> EntityCallable["EntityPlugin: create, update, delete mappings"]
     Services --> RelationshipPlugin["EntityRelationshipPluginService: before_save and advisory after_save"]
     RelationshipPlugin --> RelationshipCallable["EntityRelationshipPlugin: create, update, delete mappings"]
+    Services --> CodeArtifactPlugin["CodeArtifactWritePluginService: before_save and advisory after_save"]
+    CodeArtifactPlugin --> CodeArtifactCallable["CodeArtifactPlugin: create, update, delete mappings"]
+    Services --> FilePlugin["FileWritePluginService: before_save and advisory after_save"]
+    FilePlugin --> FileCallable["FilePlugin: create, update, delete mappings"]
+    Services --> SkillPlugin["SkillWritePluginService: before_save and advisory after_save"]
+    SkillPlugin --> SkillCallable["SkillPlugin: create, update, delete mappings"]
+    Services --> TaskPlugin["TaskWritePluginService: before_save and advisory after_save"]
+    TaskPlugin --> TaskCallable["TaskPlugin: task, criterion and dependency operation mappings"]
     Bootstrap --> Loader["config.write_plugin: trusted module:object loaders"]
     Loader -. supplies registration .-> WritePlugin
     Loader -. supplies registration .-> EntityWritePlugin
     Loader -. supplies registration .-> RelationshipPlugin
+    Loader -. supplies registration .-> CodeArtifactPlugin
+    Loader -. supplies registration .-> FilePlugin
+    Loader -. supplies registration .-> SkillPlugin
+    Loader -. supplies registration .-> TaskPlugin
     SQLite["SQLite repositories"] -. implements .-> Contracts
     Postgres["PostgreSQL repositories"] -. implements .-> Contracts
     SQLite --> SQLiteDB["SQLite adapter and sqlite-vec"]
@@ -69,10 +81,10 @@ commands have additional paths omitted here; the diagram does not assert univers
 | [parser.py:258](app/routes/cli/parser.py#L258) | Dispatch CLI serve, re-embed, tool discovery/calls, memory/project verbs, and authentication commands. |
 
 The bootstrap factories select PostgreSQL or SQLite repositories at
-[bootstrap.py:91](app/bootstrap.py#L91), passing embedding and rerank adapters to memory/skill repositories.
-`FILES_ENABLED`, `SKILLS_ENABLED`, and `PLANNING_ENABLED` control matching repositories, services,
-metadata registration, and HTTP route registration. `GraphService` receives memory/entity repositories
-plus the other services, including optional ones ([bootstrap.py:311](app/bootstrap.py#L311)).
+[bootstrap.py:95](app/bootstrap.py#L95), passing embedding and rerank adapters to memory/skill repositories.
+`FILES_ENABLED`, `SKILLS_ENABLED`, `PLANNING_ENABLED`, and `SESSIONS_ENABLED` control the corresponding
+repositories, services, tool registration, and HTTP routes. `GraphService` receives memory/entity repositories
+and selected services, including optional ones ([bootstrap.py:422](app/bootstrap.py#L422)).
 The runtime owns the optional embedding adapter and closes its resources after
 draining pending events, before database disposal. Startup failures also close the adapter;
 the standalone re-embedding CLI closes it on every exit. FastEmbed uses one model and an
@@ -95,27 +107,24 @@ Both conform to [ToolExecutor:10](app/protocols/executor.py#L10).
 
 ## MCP, HTTP, and identity
 
-The active MCP surface is registered by [meta_tools.py:473](app/routes/mcp/meta_tools.py#L473):
+The server exposes three MCP meta-tools through [meta_tools.py:482](app/routes/mcp/meta_tools.py#L482).
 
 1. `discover_forgetful_tools` lists permitted tool metadata, optionally by category.
 2. `how_to_use_forgetful_tool` returns detailed metadata for a permitted tool.
 3. `execute_forgetful_tool` checks the name/permissions, injects context, and dispatches it.
 
-The full operation set is dynamic: feature flags and scopes affect what a caller sees.
-[tool_metadata_registry.py:874](app/routes/mcp/tool_metadata_registry.py#L874) constructs adapter
-callables and registers metadata/implementations together. Despite its filename, this is a module
-of registration helpers, not a second `ToolMetadataRegistry` class.
-[ToolRegistry.execute:188](app/routes/mcp/tool_registry.py#L188) looks up and awaits the callable.
-[MemoryToolAdapters.create_memory:199](app/routes/mcp/tool_adapters.py#L199) illustrates identity
-resolution, argument conversion, model construction, service delegation, and response formatting.
-The older category `*_tools.py` registration functions also appear in the map; their presence does
-not mean they are mounted by `main.py`, which registers `meta_tools` at [line 150](main.py#L150).
+Feature flags and scopes determine which operations a caller can discover and execute.
+Most handlers live in [tool_adapters.py](app/routes/mcp/tool_adapters.py#L182). Session handlers and
+their metadata live together in [session_tools.py](app/routes/mcp/session_tools.py#L14).
+[register_all_tools_metadata](app/routes/mcp/tool_metadata_registry.py#L939) registers each handler and its metadata.
+[ToolRegistry.execute](app/routes/mcp/tool_registry.py#L188) looks up and awaits the handler.
+Only the meta-tools register directly with FastMCP. [main.py:159](main.py#L159)
 
 HTTP endpoints are FastMCP custom routes accepting Starlette requests, rather than a separate
 FastAPI application despite the opening docstring in `main.py`.
-[main.py:130](main.py#L130) mounts health, auth info, domain CRUD, graph, and activity routes;
-files, skills, plans, and tasks are conditional. The root service-info route starts at
-[main.py:115](main.py#L115). Examples:
+[main.py:135](main.py#L135) mounts health, auth info, domain CRUD, graph, and activity routes.
+Files, skills, plans, tasks, and sessions are conditional. The root service-info route starts at
+[main.py:121](main.py#L121).
 
 | Surface | Source and path |
 | --- | --- |
@@ -125,15 +134,25 @@ files, skills, plans, and tasks are conditional. The root service-info route sta
 | Graph exploration | [graph.py:42](app/routes/api/graph.py#L42) assembles a broad graph using domain services; [graph.py:968](app/routes/api/graph.py#L968) delegates bounded subgraph traversal to `GraphService`. |
 | Activity history / streaming | [activity.py:48](app/routes/api/activity.py#L48) queries persisted events; [activity.py:234](app/routes/api/activity.py#L234) streams per-user events via SSE. |
 
-[build_auth_provider:106](app/config/auth.py#L106) selects configured GitHub/Google OAuth, JWT,
-or introspection providers, or no authentication. MCP identity comes from validated tokens or a
-default user ([auth.py:106](app/middleware/auth.py#L106)); HTTP identity has its own bearer-token
-verification/cache path ([auth.py:157](app/middleware/auth.py#L157)). Services receive an internal user ID.
-[scope_resolver.py:162](app/routes/mcp/scope_resolver.py#L162) intersects token permissions with
-the instance ceiling for MCP. Token scopes come from the `scope`/`scp` claim; unrecognised scopes are
-ignored, and a claim with scopes but none recognised permits nothing. Its empty-ceiling fallback
-permits all registered tools; do not interpret an empty ceiling as deny-all. HTTP routes do not automatically inherit registry scope checks:
-inspect their own authorization path before assuming parity. This overview is not a security audit.
+[build_auth_provider](app/config/auth.py#L107) selects GitHub/Google OAuth, JWT, introspection, or no authentication.
+MCP resolves the user from a validated token or the default identity. HTTP verifies bearer tokens and caches
+the user and token scopes. Both paths pass an internal user ID to services. [MCP identity](app/middleware/auth.py#L132), [HTTP identity](app/middleware/auth.py#L199)
+
+### MCP and session REST permissions
+
+MCP and session REST share the claim parser in [app/utils/token_scopes.py](app/utils/token_scopes.py#L4).
+It reads `scope` first, then `scp` if the first supplies no values. Unrecognised scope strings grant no permissions.
+A single non-string item in a claim list invalidates the whole list, denying every MCP tool and session REST operation.
+
+MCP intersects token permissions with the set of registered tools allowed by `FORGETFUL_SCOPES`.
+If that set is empty, discovery returns zero tools and every tool call is denied, even for a token with `*`. This applies with sessions enabled or disabled.
+For example, `FORGETFUL_SCOPES=read:files` with files disabled previously exposed all tools and now exposes none.
+An uninitialised instance ceiling defaults to all registered tools. A token with no scope claim inherits the instance ceiling. [MCP scope resolver](app/routes/mcp/scope_resolver.py#L161)
+
+Only session REST routes check `FORGETFUL_SCOPES` and the verified token's scopes for each operation.
+Reads accept `read:sessions`, `read`, or `*` within the instance ceiling. With no token scopes, reads inherit that ceiling.
+Authenticated writes require the exact token grant `write:sessions`. The broad MCP grants `write` and `*` alone cannot authorise a session REST write.
+Every cache hit rechecks the requested operation against the cached scopes and the instance ceiling. With authentication disabled, only the instance ceiling applies. [Session routes](app/routes/api/sessions.py#L45), [scope check](app/middleware/auth.py#L184), [cache hit](app/middleware/auth.py#L246)
 
 ## Memory write, retrieval, and linking
 
@@ -185,12 +204,50 @@ snapshots only; deleting an entity row cascades at the database to `entity_proje
 `memory_entity_association`, `entity_file_association`, and `entity_relationships` rows whose
 `source_entity_id` / `target_entity_id` reference the entity, without separate plugin hooks.
 
+**File Plugin:** mirrors the Memory Plugin for file create, update, and delete via
+`load_file_plugin`, `FilePlugin`, and `FileWritePluginService`. Snapshot types carry full `File`
+objects, so handlers see the base64 `data` payload bounded by `FILE_MAX_SIZE_BYTES` (10 MB
+decoded); `FileSummary` is not used here. A PATCH that changes nothing skips both phases.
+Deleting a file row cascades at the database to `memory_file_association`,
+`entity_file_association`, `skill_file_association` and `skill_bundle_resources` (`file_id`
+set to NULL) without separate plugin hooks.
+
 **Entity Relationship Plugin:** a separate registration (`load_entity_relationship_plugin`,
 `EntityRelationshipPlugin`, `EntityRelationshipPluginService`) for typed relationship create, update,
 and delete in `EntityService`. Contexts carry detached relationship snapshots plus the owned source
 and target entities, read after ownership checks and before persistence; the repository re-checks
 ownership on write. Update/delete reread the relationship after a before-handler await. Entity
 deletion cascades, memory links, and entity associations never dispatch relationship hooks.
+
+**Code Artifact Plugin:** mirrors the Memory Plugin contract for code artifact create, update, and
+delete via `load_code_artifact_plugin`, `CodeArtifactPlugin`, and
+`CodeArtifactWritePluginService`. Handlers see detached snapshots; the update request carries the
+full artifact as it will be after the write, not only the changed fields. Deleting an artifact row
+cascades at the database to `memory_code_artifact_association` and
+`skill_code_artifact_association`, and sets `skill_bundle_resources.code_artifact_id` to NULL,
+without separate plugin hooks.
+
+**Skill Plugin:** mirrors the Memory Plugin contract for skill create, update, and delete via
+`load_skill_plugin`, `SkillPlugin`, and `SkillWritePluginService`, wired only when
+`SKILLS_ENABLED` builds the service. Handlers see detached snapshots, and the update request carries
+the full skill as it will be after the write. `import_skill` delegates to `create_skill` and so runs
+the plugin, while `import_skill_bundle` fires `create` once for the skill row; its member resources
+do not reach any plugin. Deleting a skill cascades its association rows and its
+`skill_bundle_resources` rows, but leaves the documents, files and code artifacts those resources
+referenced in place.
+
+**Task Plugin:** mirrors the Memory Plugin contract for task create, metadata update, state
+transition, claim and delete, plus criterion add/update/delete and dependency add/remove, via
+`load_task_plugin`, `TaskPlugin`, and `TaskWritePluginService`, wired only when `PLANNING_ENABLED`
+builds the service. A transition fires as `transition` and a claim as `claim`; both carry the full
+post-write `Task` in `proposed`, because `TaskCreate` has no state field. Version checks, state-machine
+validation, and the criterion and dependency rules run before any handler, and transition and claim
+re-run those checks after the handler while create re-checks plan status, since no version guard covers
+those gaps. A dependency add
+re-runs its existence, same-plan and cycle checks after the handler, since no version guard covers
+that insert. Deleting a task cascades its criteria and its dependency rows in both directions,
+silently unblocking tasks that depended on it, without firing an edge hook for the rows the cascade
+removed; deleting a plan cascades its tasks without a task hook.
 
 **Memory Plugin:** `app/config/write_plugin.py` loads one trusted `module:object` registration before
 costly resources. `MemoryPlugin` in `app/protocols/write_plugin_protocol.py` owns copied, frozen
@@ -241,14 +298,21 @@ retries, delivery guarantees, duplicate prevention, merging, or link/entity hook
 
 `app/routes/write_plugin_responses.py` combines nonempty-only before/after warnings. Create/update
 shapes stay intact; lifecycle results use an internal success/warnings model, unwrapped to
-`{"success": true}` plus optional warnings by live MCP/local CLI and REST DELETE. No REST restore
-route is added. Stored/read memories and event payloads have no transient warnings. Before errors
+`{"success": true}` plus optional warnings by live MCP/local CLI and both REST lifecycle routes
+(`DELETE` to obsolete, `POST .../restore`). Stored/read memories and event payloads have no
+transient warnings. Before errors
 remain `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` through MCP/CLI and 400/503 through REST.
 REST DELETE validates supplied lifecycle field types before the service call, with or without a
 plugin; absent-body defaults are preserved.
-After failures return success with `MEMORY_PLUGIN_AFTER_SAVE_UNAVAILABLE`. The legacy unregistered
-`memory_tools.py` unwraps lifecycle results to bool, without becoming a supported plugin transport.
+After failures return success with `MEMORY_PLUGIN_AFTER_SAVE_UNAVAILABLE`.
 CLI memory-save rendering shows warnings with success.
+
+**Document Plugin:** `load_document_plugin` in `app/config/write_plugin.py` mirrors the memory
+loader. `DocumentPlugin` maps `create`, `update`, and `delete` to async handlers; bootstrap
+injects `DocumentWritePluginService` into `DocumentService`. Delete on a missing document keeps the
+existing repository call without plugin hooks (unlike entity delete early return). Document delete
+DB cascades on memory/skill association tables and `SET NULL` on `project_id` when a project is
+removed are outside plugin visibility.
 
 Bootstrap restores the core diagnostic logger and pre-initialization states of existing loggers
 for the configured module, every handler's defining module, and their children after Alembic's
@@ -282,11 +346,12 @@ dense-only and `MemoryScore` omits `keyword_rank` / `fusion_score`.
 
 ## Resource list contracts
 
-The seven resource REST lists use explicit paged service and repository methods,
+The seven REST lists covered by the [resource list contract](docs/api_reference.md#resource-list-pagination-and-migration) use explicit paged service and repository methods,
 returning lightweight summaries plus a filtered total. Count and page selection stay
 behind the repository protocols. The original full-list methods remain unchanged for
 MCP, CLI, graph views and plan-completion checks; bounded REST defaults do not truncate
-those internal collections. See [the REST migration contract](docs/api_reference.md#resource-list-pagination-and-migration).
+those internal collections. Sessions use a different paging contract. The session repository builds the complete
+`sessions`, `total`, `limit`, and `offset` response that the service returns to REST, MCP, and the CLI. [SqlSessionRepository.list_sessions](app/repositories/session_repository.py#L165)
 
 ## Contracts, storage, and implementation variants
 
@@ -295,6 +360,7 @@ those internal collections. See [the REST migration contract](docs/api_reference
 | Domain persistence | [MemoryRepository:21](app/protocols/memory_protocol.py#L21) and sibling files in [app/protocols](app/protocols) define service-facing contracts. Pydantic domain/request/result models live in [app/models](app/models), separate from backend ORM tables. |
 | PostgreSQL | [PostgresDatabaseAdapter:18](app/repositories/postgres/postgres_adapter.py#L18) owns async sessions, commit/rollback, initialization, and disposal. User sessions set `app.current_user_id`; repositories also apply user filters. Backend table definitions start at [postgres_tables.py:26](app/repositories/postgres/postgres_tables.py#L26). |
 | SQLite | [SqliteDatabaseAdapter:46](app/repositories/sqlite/sqlite_adapter.py#L46) owns file/in-memory connections and sessions, loads sqlite-vec, and creates vector virtual tables plus an FTS5 external-content index for hybrid keyword search. Repository queries enforce user ownership. Relational tables start at [sqlite_tables.py:31](app/repositories/sqlite/sqlite_tables.py#L31). |
+| Session storage | PostgreSQL and SQLite use one [SqlSessionRepository](app/repositories/session_repository.py#L44). Both register the same [session, record, and project association tables](app/repositories/session_tables.py) in their own SQLAlchemy metadata. |
 | Schema lifecycle | Both database adapters run Alembic during `init_db`; backend selection and migration execution live in [alembic/env.py:1](alembic/env.py#L1), with revisions in [alembic/versions](alembic/versions). Vector-storage initialization also has adapter-specific work. |
 | Embeddings | [EmbeddingsAdapter:6](app/protocols/embedding_protocol.py#L6) defines `generate_embedding`. Implementations: local FastEmbed, Azure OpenAI, Google, OpenAI, and Ollama. Selection is explicit in [bootstrap.py:27](app/bootstrap.py#L27). |
 | Reranking | [RerankAdapter:13](app/repositories/embeddings/reranker_adapter.py#L13) has local FastEmbed cross-encoder and HTTP implementations. [bootstrap.py:48](app/bootstrap.py#L48) selects one or disables reranking. |
@@ -317,6 +383,7 @@ These are explanatory groupings; they do not imply separate subsystems in the so
 
 | Group | Responsibilities and source anchors |
 | --- | --- |
+| ACP sessions | Create, update, append, and delete exist only on REST. MCP and the CLI share four owner-scoped registry tools (`list_sessions`, `get_session`, `list_session_records`, and `list_session_turns`). The [repository](app/protocols/session_protocol.py) and [service](app/services/session_service.py#L217) return session data as plain dictionaries. Reads decode stored ACP JSON, and reconstructed turns cite their source records. See [MCP and session REST permissions](#mcp-and-session-rest-permissions) and the [session API](docs/api_reference.md#sessions). |
 | Organization and entities | [ProjectService:33](app/services/project_service.py#L33) manages project metadata; [EntityService:47](app/services/entity_service.py#L47) manages named entities, aliases, typed entity relationships, and links to memories/projects. Memory project membership is represented by `project_ids` associations. |
 | Attached knowledge | [DocumentService:40](app/services/document_service.py#L40), [CodeArtifactService:40](app/services/code_artifact_service.py#L40), and optional [FileService:40](app/services/file_service.py#L40) manage long text, source snippets, and binary content. They use separate repository contracts and can be associated with memories. |
 | Procedural knowledge | Optional [SkillService:72](app/services/skill_service.py#L72) supports CRUD, semantic search, Markdown/frontmatter import/export, and links to memories/files/documents/code artifacts. Skill repositories receive the same provider adapters as memory repositories. |
@@ -362,7 +429,9 @@ Import Linter; tests, migrations, and the evaluation harness are outside the pro
 Static imports in functions, re-exports, and `TYPE_CHECKING` blocks are checked.
 Dynamic imports, runtime attribute access, and arbitrary file/network operations are not checked;
 review those in code review and cover behaviour with integration/E2E tests.
-The external-library list is explicit, not a complete ban on every possible integration.
+The import contracts list the external libraries they restrict. [session_models.py](app/models/session_models.py#L17)
+imports the pinned Agent Client Protocol SDK's `acp.schema` types to validate incoming wire data.
+The models keep the original JSON, including extension fields and explicit nulls, so reads can decode it without SDK validation.
 
 Run `uv run lint-imports --no-cache` for the rules alone, or
 `uv run pytest tests/architecture/` for the rules, source coverage, and deliberate-violation proofs.
@@ -386,7 +455,9 @@ suites have passed for any particular revision. Repository lint command: `uv too
 The [Mycelium map](docs/assets/mycelium_class_diagram.md) is supporting detail, not required
 reading in full. Do not load the entire file into context by default.
 It is a historical snapshot: the October 17 boundary changes moved embedding/backup types and
-rebuild wiring; use this overview and current source for those components.
+rebuild wiring; use this overview and current source for those components. The map still
+shows seven historical category `*_tools.py` modules in `app/routes/mcp/` that have since been deleted.
+The current [session_tools.py](app/routes/mcp/session_tools.py) was added after that snapshot.
 
 - Find the relevant declaration in the source index, reading that index in chunks if needed.
 - Search its diagram identifier for connections and read the relevant line ranges.

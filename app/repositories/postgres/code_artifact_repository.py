@@ -11,6 +11,7 @@ from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
     CodeArtifactSummary,
+    CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
@@ -217,6 +218,31 @@ class PostgresCodeArtifactRepository:
             )
             result = await session.execute(stmt)
             return [CodeArtifactSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            artifact_ids: list[int],
+    ) -> list[CodeArtifactTitleEntry]:
+        """Return id and title for the caller-owned code artifacts among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        if not artifact_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(CodeArtifactsTable.id, CodeArtifactsTable.title).where(
+                    CodeArtifactsTable.user_id == user_id,
+                    CodeArtifactsTable.id.in_(artifact_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            CodeArtifactTitleEntry(id=artifact_id, title=by_id[artifact_id])
+            for artifact_id in artifact_ids
+            if artifact_id in by_id
+        ]
 
     async def update_code_artifact(
         self,

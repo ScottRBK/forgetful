@@ -7,6 +7,18 @@ from types import MappingProxyType
 from typing import Protocol, get_args
 
 from app.models.write_plugin_models import (
+    CodeArtifactDeletedRequest,
+    CodeArtifactOperation,
+    CodeArtifactSavedRequest,
+    CodeArtifactWriteRequest,
+    CriterionDeletedRequest,
+    CriterionSavedRequest,
+    DependencyAddedRequest,
+    DependencyRemovedRequest,
+    DocumentDeletedRequest,
+    DocumentOperation,
+    DocumentSavedRequest,
+    DocumentWriteRequest,
     EntityDeletedRequest,
     EntityOperation,
     EntityRelationshipDeletedRequest,
@@ -15,6 +27,10 @@ from app.models.write_plugin_models import (
     EntityRelationshipWriteRequest,
     EntitySavedRequest,
     EntityWriteRequest,
+    FileDeletedRequest,
+    FileOperation,
+    FileSavedRequest,
+    FileWriteRequest,
     MemoryLifecycleRequest,
     MemoryLinkOperation,
     MemoryLinkRequest,
@@ -23,6 +39,14 @@ from app.models.write_plugin_models import (
     MemorySavedRequest,
     MemoryWriteRequest,
     PluginWarning,
+    SkillDeletedRequest,
+    SkillOperation,
+    SkillSavedRequest,
+    SkillWriteRequest,
+    TaskDeletedRequest,
+    TaskOperation,
+    TaskSavedRequest,
+    TaskWriteRequest,
     WriteDecision,
 )
 
@@ -87,6 +111,41 @@ class EntityPlugin:
             for operation, handler in handlers.items():
                 if operation not in get_args(EntityOperation):
                     raise ValueError(f"{phase} contains an unsupported entity operation")
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class DocumentBeforeSave(Protocol):
+    async def __call__(self, request: DocumentWriteRequest) -> WriteDecision:
+        ...
+
+
+class DocumentAfterSave(Protocol):
+    async def __call__(
+        self, request: DocumentSavedRequest | DocumentDeletedRequest,
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class DocumentPlugin:
+    before_save: Mapping[DocumentOperation, DocumentBeforeSave] = field(default_factory=dict)
+    after_save: Mapping[DocumentOperation, DocumentAfterSave] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(DocumentOperation):
+                    raise ValueError(f"{phase} contains an unsupported document operation")
                 if not inspect.iscoroutinefunction(handler):
                     raise ValueError(f"{phase} handlers must be async functions")
                 try:
@@ -161,6 +220,164 @@ class MemoryLinkPlugin:
             for operation, handler in handlers.items():
                 if operation not in get_args(MemoryLinkOperation):
                     raise ValueError(f"{phase} contains an unsupported memory-link operation")
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class CodeArtifactBeforeSave(Protocol):
+    async def __call__(self, request: CodeArtifactWriteRequest) -> WriteDecision:
+        ...
+
+
+class CodeArtifactAfterSave(Protocol):
+    async def __call__(
+        self, request: CodeArtifactSavedRequest | CodeArtifactDeletedRequest,
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class CodeArtifactPlugin:
+    """One administrator registration for code artifact create, update and delete."""
+
+    before_save: Mapping[CodeArtifactOperation, CodeArtifactBeforeSave] = field(
+        default_factory=dict,
+    )
+    after_save: Mapping[CodeArtifactOperation, CodeArtifactAfterSave] = field(
+        default_factory=dict,
+    )
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(CodeArtifactOperation):
+                    raise ValueError(
+                        f"{phase} contains an unsupported code artifact operation",
+                    )
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class FileBeforeSave(Protocol):
+    async def __call__(self, request: FileWriteRequest) -> WriteDecision:
+        ...
+
+
+class FileAfterSave(Protocol):
+    async def __call__(
+        self, request: FileSavedRequest | FileDeletedRequest,
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class FilePlugin:
+    """One administrator registration for file create, update and delete."""
+
+    before_save: Mapping[FileOperation, FileBeforeSave] = field(default_factory=dict)
+    after_save: Mapping[FileOperation, FileAfterSave] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(FileOperation):
+                    raise ValueError(f"{phase} contains an unsupported file operation")
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class SkillBeforeSave(Protocol):
+    async def __call__(self, request: SkillWriteRequest) -> WriteDecision:
+        ...
+
+
+class SkillAfterSave(Protocol):
+    async def __call__(
+        self, request: SkillSavedRequest | SkillDeletedRequest,
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class SkillPlugin:
+    """One administrator registration for skill create, update and delete."""
+
+    before_save: Mapping[SkillOperation, SkillBeforeSave] = field(default_factory=dict)
+    after_save: Mapping[SkillOperation, SkillAfterSave] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(SkillOperation):
+                    raise ValueError(f"{phase} contains an unsupported skill operation")
+                if not inspect.iscoroutinefunction(handler):
+                    raise ValueError(f"{phase} handlers must be async functions")
+                try:
+                    inspect.signature(handler).bind(object())
+                except (TypeError, ValueError):
+                    raise ValueError(f"{phase} handlers must accept one context argument") from None
+            object.__setattr__(self, phase, MappingProxyType(handlers))
+
+
+class TaskBeforeSave(Protocol):
+    async def __call__(self, request: TaskWriteRequest) -> WriteDecision:
+        ...
+
+
+class TaskAfterSave(Protocol):
+    async def __call__(
+        self,
+        request: (
+            TaskSavedRequest | TaskDeletedRequest | CriterionSavedRequest
+            | CriterionDeletedRequest | DependencyAddedRequest | DependencyRemovedRequest
+        ),
+    ) -> PluginWarning | None:
+        ...
+
+
+@dataclass(frozen=True)
+class TaskPlugin:
+    """One administrator registration for the hooked task write paths."""
+
+    before_save: Mapping[TaskOperation, TaskBeforeSave] = field(default_factory=dict)
+    after_save: Mapping[TaskOperation, TaskAfterSave] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for phase in ("before_save", "after_save"):
+            handlers = getattr(self, phase)
+            if not isinstance(handlers, Mapping):
+                raise ValueError(f"{phase} must be an operation-to-handler mapping")
+            handlers = dict(handlers)
+            for operation, handler in handlers.items():
+                if operation not in get_args(TaskOperation):
+                    raise ValueError(f"{phase} contains an unsupported task operation")
                 if not inspect.iscoroutinefunction(handler):
                     raise ValueError(f"{phase} handlers must be async functions")
                 try:

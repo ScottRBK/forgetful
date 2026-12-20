@@ -254,12 +254,12 @@ async def test_document_service_applies_provenance_defaults(test_document_servic
             mock_settings.AGENT_MODEL = ""
             mock_settings.ENFORCE_ENV_OVERWRITE = False
 
-            doc = await test_document_service.create_document(
+            doc = (await test_document_service.create_document(
                 user_id=user_id,
                 document_data=DocumentCreate(
                     title="test doc", description="test", content="content",
                 ),
-            )
+            )).document
 
         mock_apply.assert_called_once()
 
@@ -306,12 +306,12 @@ async def test_code_artifact_service_applies_provenance_defaults(test_code_artif
             mock_settings.AGENT_MODEL = ""
             mock_settings.ENFORCE_ENV_OVERWRITE = False
 
-            artifact = await test_code_artifact_service.create_code_artifact(
+            artifact = (await test_code_artifact_service.create_code_artifact(
                 user_id=user_id,
                 artifact_data=CodeArtifactCreate(
                     title="test", description="test", code="print(1)", language="python",
                 ),
-            )
+            )).artifact
 
         mock_apply.assert_called_once()
 

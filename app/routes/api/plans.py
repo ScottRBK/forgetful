@@ -18,8 +18,10 @@ from app.exceptions import (
 from app.middleware.auth import get_user_from_request
 from app.models.plan_models import PlanCreate, PlanStatus, PlanUpdate
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_path_int
+from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.plan_plugin_responses import PlanningDeleteResponse, PlanWriteResponse
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +48,10 @@ def register(mcp: FastMCP):
         project_id_str = params.get("project_id")
         status_str = params.get("status")
 
-        project_id = int(project_id_str) if project_id_str else None
+        try:
+            project_id = parse_int_param(params, "project_id") if project_id_str else None
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         status = None
         if status_str:
             try:
@@ -67,7 +72,7 @@ def register(mcp: FastMCP):
                 external_ref=params.get("external_ref"),
             )
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
         return JSONResponse({
             "plans": [p.model_dump(mode="json") for p in plans],
             "total": total,
@@ -94,6 +99,7 @@ def register(mcp: FastMCP):
         return JSONResponse(plan.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/plans", methods=["POST"])
+    @writes_enabled_only
     async def create_plan(request: Request) -> JSONResponse:
         """Create a new plan."""
         try:
@@ -105,7 +111,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             plan_data = PlanCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             result = await mcp.plan_service.create_plan(user_id=user.id, plan_data=plan_data)
@@ -123,6 +129,7 @@ def register(mcp: FastMCP):
         return JSONResponse(payload.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/plans/{plan_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_plan(request: Request) -> JSONResponse:
         """Update an existing plan."""
         try:
@@ -139,7 +146,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = PlanUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             result = await mcp.plan_service.update_plan(
@@ -164,6 +171,7 @@ def register(mcp: FastMCP):
         return JSONResponse(payload.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/plans/{plan_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_plan(request: Request) -> JSONResponse:
         """Delete a plan (cascades to tasks/criteria/deps)."""
         try:

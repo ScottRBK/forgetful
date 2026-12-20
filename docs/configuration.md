@@ -311,7 +311,7 @@ Authentication requirements and tool permissions serve different purposes:
 - Recognised Forgetful scopes in a verified token's `scope` or `scp` claim narrow MCP access for
   that token. `read` permits read tools, `write` permits mutating tools, and `read:<category>` or
   `write:<category>` limits the category. `write` does not include `read`; `*` requests the server's
-  full tool limit. A token cannot widen a nonempty server tool limit.
+  full tool limit. The server tool ceiling applies even when it resolves to zero tools.
 
 IdP and Forgetful scopes can share the same claim. This example meets the `api:read,api:write`
 JWT admission requirement above but permits only read tools:
@@ -344,9 +344,10 @@ retain the server tool permissions. Do not add Forgetful labels such as `write:m
 providers' requested API scopes. JWT and introspection deployments control the claims described
 above. There is no separate `forgetful_scopes` claim in this change.
 
-These rules govern MCP tools, including calls from the remote CLI. REST endpoints do not currently
-apply the MCP tool-scope checks. The empty-server-permission-set fallback is also a separate known
-limitation; an empty set must not be used as a deny-all configuration.
+These rules govern MCP tools, including calls from the remote CLI. Session REST
+reads also honor the instance and token scopes. Authenticated session mutations
+require an explicit `write:sessions` token grant within the instance ceiling.
+Other REST resources use their existing identity and ownership checks.
 
 #### Upgrading existing scoped tokens
 
@@ -685,8 +686,9 @@ cancellation still propagates.
 Successful create, update, obsolete, and restore responses add `plugin_warnings` only when
 nonempty, in before-then-after order. Each entry has `outcome="warn"`, `message`, and optional
 `code` (null when absent). Create preserves its normal fields, including `obsolete_matches`;
-update stays flat; lifecycle tools and REST DELETE retain `{"success": true}` plus any warnings.
-There is no new REST restore endpoint. Reads, queries, and events have no transient warnings.
+update stays flat; lifecycle tools and the REST lifecycle routes (`DELETE` obsolete, `POST
+.../restore`) retain `{"success": true}` plus any warnings.
+Reads, queries, and events have no transient warnings.
 The human memory-save CLI shows warnings alongside success; JSON includes them in the payload.
 
 Before-save rejections exit nonzero. MCP/local CLI use `WRITE_PLUGIN_REJECTED: <message>` or
@@ -722,6 +724,68 @@ types are `EntityWriteRequest`, `EntitySavedRequest`, and `EntityDeletedRequest`
 before-save uses `EntityDeleteSubmission`; `proposed` is `None` for delete. Missing entities on
 delete skip both phases. No-op updates skip the plugin but still run the repository update.
 Association rows removed by database `ON DELETE CASCADE` are not visible to the plugin.
+
+### Document Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DOCUMENT_WRITE_PLUGIN` | empty | Importable `module:object` containing a `DocumentPlugin` |
+| `DOCUMENT_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `DOCUMENT_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to document `create`, `update`, and `delete` through `DocumentService`.
+Context types are `DocumentWriteRequest`, `DocumentSavedRequest`, and `DocumentDeletedRequest`.
+Delete before-save uses `DocumentDeleteSubmission`; `proposed` is `None` for delete. On update,
+`proposed` follows the same field merge as `DocumentRepository.update_document` (`exclude_unset`
+updates plus `size_bytes` recomputed when new `content` is truthy). Missing documents on delete
+still call the repository (no plugin). No-op updates skip the plugin but still run the repository
+update. A before-save allow decision does not bypass repository ownership checks (for example a
+foreign `project_id` still fails in the repository with no after-save). Document delete cascades
+remove `memory_document_association` and `skill_document_association` rows at the database; project
+delete sets `documents.project_id` to NULL. Those indirect changes do not invoke the plugin.
+Documents created during skill bundle import are written through `SkillRepository.create_skill_bundle`,
+not `DocumentService`, so the Document Plugin is not invoked for those rows.
+
+### File Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `FILE_WRITE_PLUGIN` | empty | Importable `module:object` containing a `FilePlugin` |
+| `FILE_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `FILE_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to file `create`, `update`, and `delete` through `FileService`. Context types
+are `FileWriteRequest`, `FileSavedRequest`, and `FileDeletedRequest`. Delete before-save uses
+`FileDeleteSubmission`; `proposed` is `None` for delete. Missing files on delete skip both phases.
+
+No-op updates skip the plugin but still run the repository update. On update, `proposed` is a
+complete `FileCreate` merged from the stored row and the patch and validated, so a null in a
+required field fails while the context is assembled. `File` snapshots include the base64 `data`
+payload, bounded by
+`FILE_MAX_SIZE_BYTES` (10 MB decoded) so a handler that hashes or inspects content can read it.
+Keep handler logging free of `data`; the service never logs plugin payloads.
+
+Deleting a file row cascades at the database:
+
+| Table | Column | On file delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `entity_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_file_association` | `file_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `file_id` | set to `NULL` (`ON DELETE SET NULL`) | no |
+
+Indirect mutations of a file row fire nothing either:
+
+| Action | Effect on files | Hook fires |
+| --- | --- | --- |
+| Delete a project | `files.project_id` set to `NULL` | no |
+| Delete a memory, entity or skill | its `*_file_association` rows cascade away | no |
+| Link or unlink a file on a memory, entity or skill | association row added or removed | no |
+
+A rule that must run when a file gains or loses an association belongs on the object being
+written (the Memory, Entity or Skill plugin), not on the File Plugin.
 
 ### Entity Relationship Plugin
 
@@ -781,6 +845,122 @@ validation, modes, timeouts, warnings, and error codes mirror the Memory Plugin 
 REST relationship writes add `plugin_warnings` only when nonempty; rejections return 400 and
 unavailable before-save returns 503. MCP and local CLI use `WRITE_PLUGIN_REJECTED: <message>` or
 `WRITE_PLUGIN_UNAVAILABLE: Entity Relationship Plugin unavailable.`
+
+### Code Artifact Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `CODE_ARTIFACT_WRITE_PLUGIN` | empty | Importable `module:object` containing a `CodeArtifactPlugin` |
+| `CODE_ARTIFACT_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `CODE_ARTIFACT_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to code artifact `create`, `update`, and `delete` through
+`CodeArtifactService`. Context types are `CodeArtifactWriteRequest`,
+`CodeArtifactSavedRequest`, and `CodeArtifactDeletedRequest`. Delete before-save uses
+`CodeArtifactDeleteSubmission`; `proposed` is `None` for delete. On update, `proposed` is a
+complete `CodeArtifactCreate` merged from the stored row and the patch and validated, so a
+null in a required field fails while the context is assembled.
+Missing artifacts on delete still call the repository (no plugin). No-op updates skip the plugin
+but still run the repository update. A before-save allow decision does not bypass repository
+ownership checks. Skill bundle import creates code artifacts through
+`SkillRepository.create_skill_bundle`, not `CodeArtifactService`, so the Code Artifact Plugin is
+not invoked for those rows.
+
+Deleting a code artifact row cascades at the database:
+
+| Table | Column | On artifact delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_code_artifact_association` | `code_artifact_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_code_artifact_association` | `code_artifact_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `code_artifact_id` | set to `NULL` (`ON DELETE SET NULL`) | no |
+
+Those indirect changes do not invoke the plugin.
+
+### Skill Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SKILL_WRITE_PLUGIN` | empty | Importable `module:object` containing a `SkillPlugin` |
+| `SKILL_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `SKILL_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to skill `create`, `update`, and `delete` through `SkillService`, and active
+only when `SKILLS_ENABLED` is set. Skill association link and unlink operations do not invoke
+the plugin. Context types are `SkillWriteRequest`,
+`SkillSavedRequest`, and `SkillDeletedRequest`. Delete before-save uses
+`SkillDeleteSubmission`; `proposed` is `None` for delete. On update, `proposed` is a complete
+`SkillCreate` merged from the stored row and the patch and validated. Missing skills on delete
+still call the repository (no plugin). No-op updates skip the plugin but still run the
+repository update. A before-save allow decision does not bypass repository ownership checks.
+`import_skill` parses markdown and delegates to `create_skill`, so the plugin fires for it.
+`import_skill_bundle` fires `create` once for the skill row after parsing and validation and
+before `SkillRepository.create_skill_bundle`; the documents, files and code artifacts inside
+the bundle do not reach their own plugins.
+
+Deleting a skill row cascades at the database:
+
+| Table | Column | On skill delete | Hook fires |
+| --- | --- | --- | --- |
+| `memory_skill_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_file_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_code_artifact_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_document_association` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+| `skill_bundle_resources` | `skill_id` | row deleted (`ON DELETE CASCADE`) | no |
+
+Indirect mutations of a skill row fire nothing either:
+
+| Action | Effect on skills | Hook fires |
+| --- | --- | --- |
+| Delete a project | `skills.project_id` set to `NULL` | no |
+| Delete a memory, document, file or code artifact | its `skill_*_association` rows cascade away, or a bundle resource loses its foreign key | no |
+
+Those indirect changes do not invoke the plugin.
+
+### Task Plugin
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `TASK_WRITE_PLUGIN` | empty | Importable `module:object` containing a `TaskPlugin` |
+| `TASK_WRITE_PLUGIN_MODE` | `enforce` | `warn` or `enforce`, for **before_save only** |
+| `TASK_WRITE_PLUGIN_TIMEOUT_SECONDS` | `5.0` | Positive, finite deadline for each handler |
+
+Registration, startup validation, before/after semantics, and response shapes mirror the Memory
+Plugin above, scoped to task `create`, metadata `update`, state transition, claim and `delete`
+through `TaskService`, and to the criterion and dependency edits that change what completing a
+task requires. Active only when `PLANNING_ENABLED` is set, because the task service is not built
+otherwise. Delete before-save uses `TaskDeleteSubmission`; `proposed` is `None` for delete. A
+transition and a claim carry the full post-write `Task` in `proposed`, because `TaskCreate` has
+no state field. No-op updates and deletes of a missing row skip both phases. A before-save allow
+decision does not bypass repository ownership checks or version checks. The version check and
+the state-machine validation run before any handler.
+
+| Path | Operation | `proposed` |
+| --- | --- | --- |
+| `create_task` | `create` | `TaskCreate` with the fields as they will be stored |
+| `update_task` | `update` | `TaskCreate` merged from the stored task and the patch |
+| `transition_task` | `transition` | the full `Task`, with the new state and `version + 1` |
+| `claim_task` | `claim` | the full `Task`, with `state=doing`, the assigned agent and `version + 1` |
+| `delete_task` | `delete` | `None` |
+| `add_criterion` | `criterion_add` | `CriterionCreate` |
+| `update_criterion` | `criterion_update` | the full `Criterion` after the patch |
+| `delete_criterion` | `criterion_delete` | `None` |
+| `add_dependency` | `dependency_add` | the requested edge as `TaskDependencyCreate` |
+| `remove_dependency` | `dependency_remove` | `None` |
+
+Inline `criteria` and `dependency_ids` on `create_task` stay inside `create`; they do not fire `criterion_add` or `dependency_add`.
+
+Deleting a task cascades at the database, in both dependency directions:
+
+| Action | Effect | Task plugin fires |
+| --- | --- | --- |
+| Delete a task | its `task_criteria` rows cascade | yes for the deleted task |
+| Delete a task | `task_dependencies` rows cascade in both directions | yes for the deleted task only |
+| Delete a plan | all of its tasks cascade away | no |
+
+Those indirect changes do not invoke the plugin. Task deletion is available on REST, through the
+`delete_task` MCP tool, and through the CLI.
 
 ## Memory Configuration
 
@@ -935,6 +1115,22 @@ These settings control the atomic memory system's behavior and constraints.
 ## Skill Configuration
 
 These settings control the procedural memory (skills) feature.
+
+### `SESSIONS_ENABLED`
+
+Defaults to `false`. Enable and restart to mount the session HTTP endpoints and
+register the four agent reads. `GET /.well-known` reports `capabilities.sessions`.
+Disabling sessions preserves existing data. Remote CLI commands use the server’s
+setting. Local commands use the local instance’s setting.
+
+Use `read:sessions` for agent recall. In authenticated deployments, grant the
+producer token the explicit `write:sessions` scope for REST mutations. Grant
+agents only the scopes they need. Use the verified token’s first nonempty `scope`
+or `scp` claim. As with MCP, a missing claim falls back to the instance ceiling
+for reads. A claim containing only unrelated scopes grants no session access.
+Instance scope ceilings also apply. In
+unauthenticated mode clients share the default user and the instance ceiling.
+See the [session API](api_reference.md#sessions).
 
 ### `SKILLS_ENABLED`
 - **Default**: `false`
@@ -1121,6 +1317,31 @@ AGENT_MODEL=claude-sonnet-4-6
 # Prevent individual agents from overriding these values
 ENFORCE_ENV_OVERWRITE=true
 ```
+
+---
+
+## Write Capability
+
+### `REST_WRITES_ENABLED`
+- **Default**: `true`
+- **Description**: Accept writes on the REST API and report that on `GET /.well-known`
+- **Values**: `true`, `false`
+- **Note**: While it is `false`, every REST write is refused with HTTP 403 and
+  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so a
+  refused request writes no row, runs no write plugin and records no activity. Reads keep working.
+  The flag gates the REST routes only and is not a security boundary: `/mcp` is served on the
+  same HTTP listener and is not gated, so with authentication disabled anyone who can reach the
+  server can still write through MCP. MCP tool calls and the CLI are exempt by design. Operators
+  who want genuinely read-only access must configure authentication and issue read-scoped tokens.
+  Enabling it does not bypass authentication (when configured) or write plugins. Token and
+    instance scopes limit MCP tools and the REST session routes, which check
+    `read:sessions` and `write:sessions`; other REST routes do not check them.
+- **Behavior**: Unlike `PLANNING_ENABLED`, `SKILLS_ENABLED`, `FILES_ENABLED` and
+  `SESSIONS_ENABLED`, which `main.py` checks at startup to decide whether to register their
+  routes at all, this flag never unregisters a route. The guarded routes stay registered and
+  `writes_enabled_only` reads `REST_WRITES_ENABLED` on each REST request, refusing writes
+  while it is false. A client that ignores the advertised value still meets the refusal.
+- **Example**: `REST_WRITES_ENABLED=false`
 
 ---
 
@@ -1693,7 +1914,7 @@ warning field. REST rejection is 400, unavailability 503 and an incompatible
 post-handler-await state change 409. MCP errors use `PLAN_PLUGIN_REJECTED`,
 `PLAN_PLUGIN_UNAVAILABLE` and `PLAN_PLUGIN_STATE_CHANGED`; both CLI modes expose
 the same policy result. Existing validation, missing, conflict and transition
-statuses are retained. Deleting plans/tasks remains REST-only.
+statuses are retained. Plans and tasks can be deleted through REST, MCP and the CLI.
 
 Deleting a plan cascades its tasks, criteria and dependency edges in the database,
 without per-task callbacks. Project/user deletion can cascade plans without Plan

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from app.config.logging_config import logging
 from app.models.tool_registry_models import ToolCategory
+from app.utils.token_scopes import scope_claim_tokens
 
 if TYPE_CHECKING:
     from fastmcp import Context
@@ -40,6 +41,7 @@ CATEGORY_TO_SCOPE: dict[str, str] = {
     ToolCategory.PLAN.value: "plans",
     ToolCategory.TASK.value: "tasks",
     ToolCategory.FILE.value: "files",
+    ToolCategory.SESSION.value: "sessions",
     ToolCategory.SKILL.value: "skills",
 }
 
@@ -47,9 +49,6 @@ CATEGORY_TO_SCOPE: dict[str, str] = {
 _SCOPE_TO_CATEGORIES: dict[str, list[str]] = {}
 for _cat_value, _scope_name in CATEGORY_TO_SCOPE.items():
     _SCOPE_TO_CATEGORIES.setdefault(_scope_name, []).append(_cat_value)
-
-# Token claims that can carry the OAuth scopes, in precedence order (as in FastMCP's JWTVerifier)
-_TOKEN_SCOPE_CLAIMS = ("scope", "scp")
 
 VALID_ACTIONS = frozenset({"read", "write"})
 VALID_CATEGORIES = frozenset(_SCOPE_TO_CATEGORIES.keys())
@@ -174,13 +173,13 @@ def get_effective_scopes(ctx: Context) -> tuple[set[str], frozenset[str]]:
     Returns:
         Tuple of (permitted_tool_names, effective_scope_tokens)
     """
-    instance_permitted: set[str] = getattr(ctx.fastmcp, "_instance_permitted_tools", None) or set()
+    instance_permitted: set[str] = getattr(ctx.fastmcp, "_instance_permitted_tools", None)
     instance_scopes: frozenset[str] = getattr(ctx.fastmcp, "_instance_scopes", frozenset({"*"}))
 
-    if not instance_permitted:
+    if instance_permitted is None:
         # Fallback: if not initialized, allow all (backwards compatible)
         all_tools = {m.name for m in ctx.fastmcp.registry.list_all_tools()}
-        return all_tools, frozenset({"*"})
+        instance_permitted = all_tools
 
     # Check for OAuth token scopes
     token_scopes = _extract_token_scopes(ctx)
@@ -228,19 +227,7 @@ def _extract_token_scopes(ctx: Context) -> frozenset[str] | None:
     if token is None:
         return None
 
-    raw_scopes: list[str] = []
-    for claim_name in _TOKEN_SCOPE_CLAIMS:
-        claim = token.claims.get(claim_name)
-        if isinstance(claim, str):
-            raw_scopes = claim.split()
-        elif isinstance(claim, list | tuple):
-            raw_scopes = " ".join(str(item) for item in claim).split()
-        elif claim:
-            # Not a type that can carry scopes, but the token was meant to be limited
-            raw_scopes = [str(claim)]
-        if raw_scopes:
-            break
-
+    raw_scopes = scope_claim_tokens(token.claims)
     if not raw_scopes:
         return None
 

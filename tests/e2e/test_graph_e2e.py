@@ -1360,3 +1360,206 @@ async def test_subgraph_nonexistent_plan_404_postgres(http_client):
 async def test_subgraph_nonexistent_task_404_postgres(http_client):
     response = await http_client.get("/api/v1/graph/subgraph?node_id=task_999999")
     assert response.status_code == 404
+
+
+@pytest.mark.e2e
+async def test_memory_link_across_pages_is_emitted_when_opted_in(http_client):
+    """With cross_page_edges=true a link spanning two pages is still emitted.
+
+    The overview pages over memories; scoping edges to the page's own ids hid
+    every link whose endpoints did not coincide on one page.
+    """
+    project_resp = await http_client.post("/api/v1/projects", json={
+        "name": "Cross Page Edge Project",
+        "description": "Scopes the pagination edge test to its own memories",
+        "project_type": "development",
+    })
+    assert project_resp.status_code in [200, 201]
+    project_id = project_resp.json()["id"]
+
+    async def make(title: str) -> int:
+        response = await http_client.post("/api/v1/memories", json={
+            "title": title,
+            "content": f"Content for {title}",
+            "context": "Cross-page link test",
+            "keywords": [title.replace(" ", "-").lower()],
+            "tags": ["cross-page-edge"],
+            "importance": 7,
+            "project_ids": [project_id],
+        })
+        assert response.status_code in [200, 201], response.text
+        return response.json()["id"]
+
+    first = await make("Postgres Cross Page One")
+    await make("Postgres Cross Page Two")
+    third = await make("Postgres Cross Page Three")
+
+    link = await http_client.post(f"/api/v1/memories/{first}/links", json={
+        "related_ids": [third],
+    })
+    assert link.status_code in [200, 201], link.text
+
+    response = await http_client.get(
+        f"/api/v1/graph?node_types=memory&project_id={project_id}"
+        "&limit=2&offset=0&sort_by=created_at&sort_order=asc&cross_page_edges=true",
+    )
+    assert response.status_code == 200
+    data = response.json()
+    page_ids = {node["data"]["id"] for node in data["nodes"]}
+    assert first in page_ids
+    assert third not in page_ids, "test needs the endpoints on different pages"
+
+    canonical = f"memory_{min(first, third)}_memory_{max(first, third)}"
+    matching = [
+        e for e in data["edges"]
+        if e["type"] == "memory_link" and e["id"] == canonical
+    ]
+    assert len(matching) == 1, f"expected the cross-page link once, got {matching}"
+
+
+# --- cross-page memory links on PostgreSQL ----------------------------------
+#
+# The SQLite tier covers these predicates; these run the same three cases against
+# the PostgreSQL query, which is a separate implementation of the same contract.
+
+
+async def _link_memories(http_client, source: int, target: int) -> None:
+    response = await http_client.post(f"/api/v1/memories/{source}/links", json={
+        "related_ids": [target],
+    })
+    assert response.status_code in [200, 201], response.text
+
+
+async def _create_memory(http_client, title: str) -> int:
+    response = await http_client.post("/api/v1/memories", json={
+        "title": title,
+        "content": f"Content for {title}",
+        "context": "Cross-page Postgres test",
+        "keywords": [title.replace(" ", "-").lower()],
+        "tags": ["cross-page"],
+        "importance": 6,
+    })
+    assert response.status_code in [200, 201], response.text
+    return response.json()["id"]
+
+
+@pytest.mark.e2e
+async def test_opt_in_does_not_leak_a_cross_project_link_postgres(http_client):
+    """A project-scoped overview must not emit a link to an out-of-project memory."""
+    project = await http_client.post("/api/v1/projects", json={
+        "name": "Postgres Scope Project",
+        "description": "Scope for the cross-page project test",
+        "project_type": "development",
+    })
+    assert project.status_code in [200, 201], project.text
+    project_id = project.json()["id"]
+
+    inside = await _create_memory(http_client, "Postgres Scoped Inside")
+    outside = await _create_memory(http_client, "Postgres Scoped Outside")
+    await _link_memories(http_client, inside, outside)
+
+    attached = await http_client.put(f"/api/v1/memories/{inside}", json={
+        "project_ids": [project_id],
+    })
+    assert attached.status_code in [200, 201], attached.text
+
+    response = await http_client.get(
+        f"/api/v1/graph?node_types=memory&project_id={project_id}"
+        "&cross_page_edges=true",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+
+    node_ids = {node["data"]["id"] for node in data["nodes"]}
+    assert inside in node_ids
+    assert outside not in node_ids
+
+    leaking = [
+        edge for edge in data["edges"]
+        if edge["type"] == "memory_link"
+        and f"memory_{outside}" in {edge["source"], edge["target"]}
+    ]
+    assert leaking == [], f"project-scoped overview leaked an out-of-project edge: {leaking}"
+
+
+@pytest.mark.e2e
+async def test_opt_in_excludes_links_to_obsolete_memories_postgres(http_client):
+    """An obsolete memory is outside the filtered set, so its links stay out."""
+    active = await _create_memory(http_client, "Postgres Obsolete Active")
+    obsolete = await _create_memory(http_client, "Postgres Obsolete Target")
+    await _link_memories(http_client, active, obsolete)
+
+    marked = await http_client.delete(f"/api/v1/memories/{obsolete}")
+    assert marked.status_code == 200, marked.text
+
+    response = await http_client.get(
+        "/api/v1/graph?node_types=memory&cross_page_edges=true",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+
+    assert all(
+        node["data"]["id"] != obsolete for node in data["nodes"]
+    ), "obsolete memory must not become a node"
+    assert all(
+        f"memory_{obsolete}" not in (edge["source"], edge["target"])
+        for edge in data["edges"] if edge["type"] == "memory_link"
+    ), "a link to an obsolete memory must not be emitted"
+
+
+@pytest.mark.e2e
+async def test_ownership_predicate_rejects_a_cross_user_link_postgres(
+    http_client, postgres_app,
+):
+    """A link row whose far endpoint belongs to another user must never surface.
+
+    The incident restriction alone would hide other users' links, because their ids
+    are not on the page. To exercise the ownership predicate itself this plants the
+    row a corrupted or bypassed write could produce.
+    """
+    from app.models.memory_models import MemoryCreate
+    from app.models.user_models import UserCreate
+    from app.repositories.postgres.postgres_tables import MemoryLinkTable
+
+    mine = await _create_memory(http_client, "Postgres Ownership Mine")
+    owner = await postgres_app.user_service.get_or_create_user(UserCreate(
+        external_id=settings.DEFAULT_USER_ID,
+        name=settings.DEFAULT_USER_NAME,
+        email=settings.DEFAULT_USER_EMAIL,
+    ))
+    other = await postgres_app.user_service.get_or_create_user(UserCreate(
+        external_id="graph-postgres-other-user",
+        name="Other",
+        email="other-graph-postgres@example.com",
+    ))
+    theirs = await postgres_app.memory_service.create_memory(other.id, MemoryCreate(
+        title="Postgres outsider memory",
+        content="Belongs to another user",
+        context="Ownership isolation test",
+        keywords=["outsider"],
+        tags=["outsider"],
+        importance=5,
+    ))
+
+    adapter = postgres_app.memory_service.memory_repo.db_adapter
+    async with adapter.session(owner.id) as session:
+        await session.execute(MemoryLinkTable.__table__.insert().values(
+            user_id=owner.id,
+            source_id=mine,
+            target_id=theirs.memory.id,
+        ))
+
+    links = await postgres_app.memory_service.get_memory_links_incident_to(
+        user_id=owner.id, memory_ids=[mine],
+    )
+    assert (mine, theirs.memory.id) not in links
+    assert (theirs.memory.id, mine) not in links
+    assert links == [], "the ownership predicate must reject the planted link"
+
+    payload = (await http_client.get(
+        "/api/v1/graph?node_types=memory&cross_page_edges=true",
+    )).json()
+    assert all(
+        f"memory_{theirs.memory.id}" not in (edge["source"], edge["target"])
+        for edge in payload["edges"]
+    ), "another user's memory appeared as an edge endpoint"

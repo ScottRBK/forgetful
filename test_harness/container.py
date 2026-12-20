@@ -14,7 +14,9 @@ this module is importable without the `harness` dependency group.
 """
 import asyncio
 import hashlib
+import os
 import shutil
+import socket
 import subprocess
 import tempfile
 from os import chmod
@@ -83,18 +85,18 @@ def staged_mount(
 
 
 def provision_agent(
-    agent_type: str, staged: list[Path], auth_path: Path = _OPENCODE_AUTH,
+    agent_type: str, staged: list[Path], auth_path: Path = _OPENCODE_AUTH, *, use_api_key: bool = False,
 ) -> dict[str, dict[str, str]]:
     if agent_type != "opencode":
         raise HarnessInfraError(
             f"agent {agent_type!r} is not containerized yet - v1 walks opencode only",
         )
     auth = auth_path.expanduser()
-    if not auth.exists():
+    if not use_api_key and not auth.exists():
         raise HarnessInfraError(
             f"opencode auth file not found at {auth} (run `opencode auth login` on the host)",
         )
-    volumes = staged_mount([auth], "/home/node/.local/share/opencode", staged)
+    volumes = {} if use_api_key else staged_mount([auth], "/home/node/.local/share/opencode", staged)
     volumes |= staged_mount(
         [_DOCKER_DIR / "opencode.json"], "/home/node/.config/opencode", staged,
     )
@@ -125,6 +127,26 @@ def _docker_client():
         raise HarnessInfraError(
             f"docker is not available ({exc}) - is Docker Desktop running?",
         ) from exc
+
+
+def walkthrough_hosts() -> tuple[str, str]:
+    """Choose an address reachable from the host and the container on this daemon."""
+    client = _docker_client()
+    try:
+        networks = client.networks.get("bridge").attrs["IPAM"]["Config"]
+        for network in networks:
+            gateway = network.get("Gateway")
+            if not gateway or ":" in gateway:
+                continue
+            with socket.socket() as probe:
+                try:
+                    probe.bind((gateway, 0))
+                except OSError:
+                    continue  # Docker Desktop's bridge lives inside its VM.
+                return gateway, gateway
+        return "127.0.0.1", "host.docker.internal"
+    finally:
+        client.close()
 
 
 def ensure_image(rebuild: bool = False, log=print) -> None:
@@ -168,6 +190,7 @@ def _prepare_harness_mount(run_dir: Path) -> Path:
     if build.returncode != 0:
         raise HarnessInfraError(f"uv build --wheel failed:\n{build.stderr}")
     shutil.copy2(_DOCKER_DIR / "runner.py", harness_dir / "runner.py")
+    shutil.copy2(_DOCKER_DIR / "opencode", harness_dir / "opencode")
     return harness_dir
 
 
@@ -192,7 +215,8 @@ class AgentContainer:
         import docker
 
         self._client = _docker_client()
-        volumes = provision_agent(self.config.agent_type, self._staged)
+        volumes = provision_agent(self.config.agent_type, self._staged,
+                                 use_api_key=bool(os.getenv("TEST_HARNESS_OPENCODE_API_KEY")))
         skills_dir = self.run_dir / "skills"
         skills_dir.mkdir(exist_ok=True)
         volumes[str(skills_dir)] = {"bind": SKILLS_MOUNT, "mode": "rw"}
@@ -278,7 +302,10 @@ class AgentContainer:
         return SessionOutcome(kind="ran")
 
     def _exec(self, cmd: list[str], log_path: Path | None = None) -> tuple[int, str]:
-        exec_id = self._client.api.exec_create(self._container.id, cmd)["Id"]
+        env = {}
+        if "/harness/runner.py" in cmd and (key := os.getenv("TEST_HARNESS_OPENCODE_API_KEY")):
+            env["OPENCODE_API_KEY"] = key
+        exec_id = self._client.api.exec_create(self._container.id, cmd, environment=env)["Id"]
         stream = self._client.api.exec_start(exec_id, stream=True)
         buffer = ""
         try:

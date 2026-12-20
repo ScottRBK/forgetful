@@ -949,6 +949,7 @@ def register_all_tools_metadata(
     task_service=None,
     file_service=None,
     skill_service=None,
+    session_service=None,
 ):
     """Register all tool metadata and implementations
 
@@ -1014,6 +1015,10 @@ def register_all_tools_metadata(
         skill_adapters = create_skill_adapters(skill_service, user_service)
         register_skill_tools_metadata(registry, skill_adapters)
         logger.info("Skill tools registered")
+
+    if session_service is not None:
+        from app.routes.mcp.session_tools import register_session_tools
+        register_session_tools(registry, session_service)
 
     # Log summary
     categories = registry.list_categories()
@@ -1225,7 +1230,11 @@ def register_code_artifact_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "CodeArtifact with id and timestamps",
+            "returns": (
+                "Flat CodeArtifact object after create, with plugin_warnings only when "
+                "nonempty. After-save warnings are advisory. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED (correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_code_artifact", {"title": "Helper function", "description": "Utility helper", "code": "def helper(): pass", "language": "python"})',
             ],
@@ -1283,7 +1292,12 @@ def register_code_artifact_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Updated CodeArtifact object",
+            "returns": (
+                "Flat CodeArtifact object after update, with plugin_warnings only when "
+                "nonempty. After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE. A no-op update skips "
+                "the plugin entirely."
+            ),
             "examples": [
                 'execute_forgetful_tool("update_code_artifact", {"artifact_id": 1, "tags": ["updated", "refactored"]})',
             ],
@@ -1297,7 +1311,11 @@ def register_code_artifact_tools_metadata(
                 {"name": "artifact_id", "type": "int", "description": "ID of the artifact to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with deletion confirmation and plugin_warnings only when "
+                "nonempty. After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_code_artifact", {"artifact_id": 1})',
             ],
@@ -1355,7 +1373,11 @@ def register_document_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Document with id and timestamps",
+            "returns": (
+                "Flat Document object after create, with plugin_warnings only when nonempty. "
+                "After-save warnings are advisory. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "(correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_document", {"title": "Notes", "description": "Project notes", "content": "# Notes\\n\\nSome content..."})',
             ],
@@ -1414,7 +1436,11 @@ def register_document_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Updated Document object",
+            "returns": (
+                "Flat Document object after update, with plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE. No-op updates skip the plugin."
+            ),
             "examples": [
                 'execute_forgetful_tool("update_document", {"document_id": 1, "content": "Updated content"})',
             ],
@@ -1428,11 +1454,35 @@ def register_document_tools_metadata(
                 {"name": "document_id", "type": "int", "description": "ID of the document to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dict with success boolean, deleted_id, and plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_document", {"document_id": 1})',
             ],
             "tags": ["document", "delete", "remove"],
+        },
+        {
+            "name": "get_document_memories",
+            "description": "Get all memories linked to a specific document",
+            "parameters": [
+                {"name": "document_id", "type": "int", "description": "ID of the document to get memories for", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": "Dictionary with memory_ids (list of int), count (int), and memories "
+                       "(list of {id, title} objects, same order as memory_ids). "
+                       "Always the complete set; not paginated",
+            "examples": [
+                'execute_forgetful_tool("get_document_memories", {"document_id": 1})',
+                (
+                    '# Returns: {"memory_ids": [4, 9], "count": 2, "memories": '
+                    '[{"id": 4, "title": "Migration checklist"}, '
+                    '{"id": 9, "title": "Incident review"}]}'
+                ),
+            ],
+            "tags": ["document", "memory", "query", "linking"],
         },
     ]
 
@@ -1900,6 +1950,27 @@ def register_plan_tools_metadata(
             "tags": ["plan", "update", "patch"],
         },
         {
+            "name": "delete_plan",
+            "mutates": True,
+            "description": (
+                "Permanently delete a plan with all its tasks, criteria and dependencies. "
+                "No task delete hooks run for those tasks. To keep a record, set status to "
+                "archived instead"
+            ),
+            "parameters": [
+                {"name": "plan_id", "type": "int", "description": "ID of the plan to delete", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings; "
+                "direct policy errors use PLAN_PLUGIN_* codes"
+            ),
+            "examples": [
+                'execute_forgetful_tool("delete_plan", {"plan_id": 1})',
+            ],
+            "tags": ["plan", "delete", "remove"],
+        },
+        {
             "name": "get_plan",
             "description": "Retrieve complete plan details by ID",
             "parameters": [
@@ -1992,7 +2063,11 @@ def register_task_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Task object with id, title, state, priority, and timestamps",
+            "returns": (
+                "Flat Task object after create, with plugin_warnings only when nonempty. "
+                "After-save warnings are advisory. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "(correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_task", {"title": "Add login", "plan_id": 1, "priority": "P1"})',
             ],
@@ -2025,6 +2100,27 @@ def register_task_tools_metadata(
             "tags": ["task", "update", "patch"],
         },
         {
+            "name": "delete_task",
+            "mutates": True,
+            "description": (
+                "Permanently delete a task with its criteria and dependency edges. Tasks that "
+                "depended on it are unblocked. To keep a record, transition it to cancelled instead"
+            ),
+            "parameters": [
+                {"name": "task_id", "type": "int", "description": "ID of the task to delete", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings; "
+                "plan_auto_completion_* warns of secondary parent failure after the delete. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
+            "examples": [
+                'execute_forgetful_tool("delete_task", {"task_id": 1})',
+            ],
+            "tags": ["task", "delete", "remove"],
+        },
+        {
             "name": "get_task",
             "description": "Retrieve complete task details by ID including criteria and dependencies",
             "parameters": [
@@ -2047,7 +2143,7 @@ def register_task_tools_metadata(
                 {"name": "priority", "type": "Optional[str]", "description": "Filter by priority (P0, P1, P2, P3)", "required": False, "default": None, "example": "P1"},
                 {"name": "assigned_agent", "type": "Optional[str]", "description": "Filter by assigned agent", "required": False, "default": None, "example": "agent-123"},
             ],
-            "returns": "Dictionary with tasks list and total_count",
+            "returns": "Dictionary with tasks list (task summaries including dependency_ids) and total_count",
             "examples": [
                 'execute_forgetful_tool("query_tasks", {"plan_id": 1})',
                 'execute_forgetful_tool("query_tasks", {"plan_id": 1, "state": "todo", "priority": "P0"})',
@@ -2064,7 +2160,10 @@ def register_task_tools_metadata(
                 {"name": "version", "type": "int", "description": "Current task version as a JSON integer only; booleans, floats, and strings are rejected", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Updated Task object with agent assignment",
+            "returns": (
+                "Flat Task object with the agent assigned and nonempty-only plugin_warnings. "
+                "A claim fires the Task Plugin as a claim carrying the new state and agent."
+            ),
             "examples": [
                 'execute_forgetful_tool("claim_task", {"task_id": 1, "agent_id": "agent-123", "version": 1})',
             ],
@@ -2095,7 +2194,10 @@ def register_task_tools_metadata(
                 {"name": "description", "type": "str", "description": "Criterion description", "required": True, "example": "Returns 200 on valid credentials"},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Created Criterion object",
+            "returns": (
+                "Flat Criterion object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("add_criterion", {"task_id": 1, "description": "Returns JWT token"})',
             ],
@@ -2110,7 +2212,10 @@ def register_task_tools_metadata(
                 {"name": "met", "type": "bool", "description": "Whether the criterion has been met", "required": True, "example": True},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Updated Criterion object",
+            "returns": (
+                "Flat Criterion object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("verify_criterion", {"criterion_id": 1, "met": true})',
             ],
@@ -2124,7 +2229,10 @@ def register_task_tools_metadata(
                 {"name": "criterion_id", "type": "int", "description": "ID of the criterion to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_criterion", {"criterion_id": 1})',
             ],
@@ -2139,7 +2247,10 @@ def register_task_tools_metadata(
                 {"name": "depends_on_task_id", "type": "int", "description": "Dependency task ID: integer, integral float, or integer string per the MCP ID rule", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dependency object",
+            "returns": (
+                "Flat dependency object with nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("add_dependency", {"task_id": 2, "depends_on_task_id": 1})',
             ],
@@ -2154,7 +2265,10 @@ def register_task_tools_metadata(
                 {"name": "depends_on_task_id", "type": "int", "description": "ID of the task to remove dependency on", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with success boolean and nonempty-only plugin_warnings. "
+                "Before-save errors: WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("remove_dependency", {"task_id": 2, "depends_on_task_id": 1})',
             ],
@@ -2211,7 +2325,11 @@ def register_file_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "File with id, size_bytes, and timestamps",
+            "returns": (
+                "Flat File object after create, with plugin_warnings only when nonempty. "
+                "After-save warnings are advisory. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "(correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_file", {"filename": "logo.png", "description": "Project logo", "data": "<base64>", "mime_type": "image/png"})',
             ],
@@ -2269,7 +2387,12 @@ def register_file_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Updated File object",
+            "returns": (
+                "Flat File object after update, with plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE. A no-op update skips "
+                "the plugin entirely."
+            ),
             "examples": [
                 'execute_forgetful_tool("update_file", {"file_id": 1, "tags": ["updated"]})',
             ],
@@ -2283,11 +2406,34 @@ def register_file_tools_metadata(
                 {"name": "file_id", "type": "int", "description": "ID of the file to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with deletion confirmation and plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_file", {"file_id": 1})',
             ],
             "tags": ["file", "delete", "remove"],
+        },
+        {
+            "name": "get_file_memories",
+            "description": "Get all memories linked to a specific file",
+            "parameters": [
+                {"name": "file_id", "type": "int", "description": "ID of the file to get memories for", "required": True, "example": 1},
+                {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
+            ],
+            "returns": "Dictionary with memory_ids (list of int), count (int), and memories "
+                       "(list of {id, title} objects, same order as memory_ids). "
+                       "Always the complete set; not paginated",
+            "examples": [
+                'execute_forgetful_tool("get_file_memories", {"file_id": 1})',
+                (
+                    '# Returns: {"memory_ids": [4], "count": 1, "memories": '
+                    '[{"id": 4, "title": "Migration checklist"}]}'
+                ),
+            ],
+            "tags": ["file", "memory", "query", "linking"],
         },
     ]
 
@@ -2344,7 +2490,11 @@ def register_skill_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Skill with id, name, and timestamps",
+            "returns": (
+                "Flat Skill object after create, with plugin_warnings only when nonempty. "
+                "After-save warnings are advisory. Before-save errors: WRITE_PLUGIN_REJECTED "
+                "(correct the stated issue) or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("create_skill", {"name": "code-review", "description": "Review code for quality", "content": "## Steps\\n1. Check security\\n2. Review naming"})',
             ],
@@ -2406,7 +2556,12 @@ def register_skill_tools_metadata(
                 {"name": "agent_version", "type": "Optional[str]", "description": "Agent version for provenance tracking", "required": False, "default": None, "example": "1.0"},
                 {"name": "agent_model", "type": "Optional[str]", "description": "LLM model used for provenance tracking", "required": False, "default": None, "example": "claude-sonnet-4-6"},
             ],
-            "returns": "Updated Skill object",
+            "returns": (
+                "Flat Skill object after update, with plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE. A no-op update skips "
+                "the plugin entirely."
+            ),
             "examples": [
                 'execute_forgetful_tool("update_skill", {"skill_id": 1, "importance": 9, "tags": ["updated"]})',
             ],
@@ -2420,7 +2575,11 @@ def register_skill_tools_metadata(
                 {"name": "skill_id", "type": "int", "description": "ID of the skill to delete", "required": True, "example": 1},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Dictionary with deletion confirmation",
+            "returns": (
+                "Dictionary with deletion confirmation and plugin_warnings only when nonempty. "
+                "After-save warnings preserve success. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("delete_skill", {"skill_id": 1})',
             ],
@@ -2452,7 +2611,10 @@ def register_skill_tools_metadata(
                 {"name": "project_id", "type": "Optional[int]", "description": "Project association (overrides frontmatter)", "required": False, "default": None, "example": 1},
                 {"name": "importance", "type": "int", "description": "Importance level (default: 7)", "required": False, "default": 7, "example": 8},
             ],
-            "returns": "Created Skill from parsed markdown",
+            "returns": (
+                "Created Skill from parsed markdown. Import delegates to create_skill, so "
+                "plugin_warnings appear here too, along with the same before-save errors."
+            ),
             "examples": [
                 'execute_forgetful_tool("import_skill", {"skill_md_content": "---\\nname: my-skill\\ndescription: Does things\\n---\\n\\nInstructions here"})',
             ],
@@ -2614,7 +2776,12 @@ def register_skill_tools_metadata(
                 {"name": "project_id", "type": "Optional[int]", "description": "Destination project for all records", "required": False, "default": None},
                 {"name": "importance", "type": "int", "description": "Skill importance", "required": False, "default": 7},
             ],
-            "returns": "Created skill plus members mapping paths and kinds to new native resource IDs",
+            "returns": (
+                "Created skill plus members mapping paths and kinds to new native resource IDs, "
+                "with plugin_warnings only when nonempty. The skill row runs the create plugin "
+                "once; member resources do not run their own plugins. Before-save errors: "
+                "WRITE_PLUGIN_REJECTED or WRITE_PLUGIN_UNAVAILABLE."
+            ),
             "examples": [
                 'execute_forgetful_tool("import_skill_bundle", ' + json.dumps({"bundle": {
                     "schema_version": 1,

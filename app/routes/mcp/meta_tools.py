@@ -16,11 +16,13 @@ from typing import Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.models.tool_registry_models import ToolCategory
 from app.routes.mcp.scope_resolver import get_effective_scopes, get_required_scope
+from app.utils.validation_errors import validation_message
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +73,7 @@ _DISCOVER_CORE_SECTIONS = """\
     - list_documents: List documents with project/type/tags filter
     - update_document: Modify document fields
     - delete_document: Remove document
+    - get_document_memories: Get all memories linked to document
 
     **Entity Tools** - Real-world entities (people, orgs, devices)
     - create_entity: Create entity with type, aka (aliases), notes
@@ -117,13 +120,15 @@ _DISCOVER_FILE_SECTION = """
     - get_file: Retrieve file by ID with content
     - list_files: List files with project/mime_type/tags filters
     - update_file: Modify file metadata or content
-    - delete_file: Remove file"""
+    - delete_file: Remove file
+    - get_file_memories: Get all memories linked to file"""
 
 _DISCOVER_PLAN_SECTION = """
 
     **Plan Tools** - Organize tasks and track goals within projects
     - create_plan: Create plan with title, project_id, goal, context
     - update_plan: Modify plan metadata (PATCH semantics)
+    - delete_plan: Permanently delete plan with its tasks (archive to keep a record)
     - get_plan: Retrieve plan details by ID
     - list_plans: List plans with project/status/exact external_ref filters"""
 
@@ -132,6 +137,7 @@ _DISCOVER_TASK_SECTION = """
     **Task Tools** - Task management with state machine and dependencies
     - create_task: Create task within a plan with criteria and dependencies
     - update_task: Modify task metadata (PATCH semantics)
+    - delete_task: Permanently delete task (cancel to keep a record)
     - get_task: Retrieve task with criteria and dependencies
     - query_tasks: Query tasks with state/priority/agent filters
     - claim_task: Assign task to agent (optimistic concurrency)
@@ -223,6 +229,8 @@ _EXECUTE_TASK_SECTION = """
 def _build_category_list() -> str:
     """Build the valid category filter list based on enabled features."""
     categories = ["user", "memory", "project", "code_artifact", "document", "entity", "linking"]
+    if settings.SESSIONS_ENABLED:
+        categories.append("session")
     if settings.SKILLS_ENABLED:
         categories.append("skill")
     if settings.FILES_ENABLED:
@@ -235,6 +243,8 @@ def _build_category_list() -> str:
 def _build_tool_categories_line() -> str:
     """Build the tool categories pipe-separated line for execute_forgetful_tool."""
     categories = ["memory", "project", "entity", "document", "code_artifact", "linking", "user"]
+    if settings.SESSIONS_ENABLED:
+        categories.append("session")
     if settings.SKILLS_ENABLED:
         categories.append("skill")
     if settings.FILES_ENABLED:
@@ -318,6 +328,8 @@ Discover available tools, optionally filtered by category
 {_DISCOVER_CORE_SECTIONS}""",
     ]
 
+    if settings.SESSIONS_ENABLED:
+        parts.append("\n    Sessions: list_sessions, get_session, list_session_records, list_session_turns")
     if settings.SKILLS_ENABLED:
         parts.append(_DISCOVER_SKILL_SECTION)
     if settings.FILES_ENABLED:
@@ -571,7 +583,11 @@ def register(mcp: FastMCP):
             raise
         except Exception as e:
             logger.error(f"execute_forgetful_tool failed for {tool_name}: {e}", exc_info=True)
-            raise ToolError(f"Failed to execute '{tool_name}': {e!s}")
+            if isinstance(e, ValidationError):
+                detail = validation_message(e, root=e.title)
+            else:
+                detail = str(e)
+            raise ToolError(f"Failed to execute '{tool_name}': {detail}")
 
     execute_forgetful_tool.__doc__ = execute_doc
     mcp.tool()(execute_forgetful_tool)

@@ -25,11 +25,13 @@ from app.models.entity_models import (
     EntityUpdate,
 )
 from app.routes.api.params import parse_int_param, parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     EntityDeleteResponse,
     EntityRelationshipWriteResponse,
     EntityWriteResponse,
 )
+from app.utils.validation_errors import validation_errors
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ def register(mcp: FastMCP):
             entity_type: Filter by type (individual, organization, team, device, other)
             limit: Maximum results per page (1-100, default 20)
             offset: Number of results to skip (default 0)
+            q: Literal substring filter on name or one AKA value (ASCII case fold only)
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -87,9 +90,19 @@ def register(mcp: FastMCP):
                     status_code=400,
                 )
 
+        q = params.get("q")
+        if q == "":
+            q = None
+        if q is not None and "\x00" in q:
+            return JSONResponse(
+                {"error": "q must not contain NUL"},
+                status_code=400,
+            )
+
         entities, total = await mcp.entity_service.list_entities(
             user_id=user.id,
             entity_type=entity_type,
+            q=q,
             limit=limit,
             offset=offset,
         )
@@ -127,6 +140,7 @@ def register(mcp: FastMCP):
         return JSONResponse(entity.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities", methods=["POST"])
+    @writes_enabled_only
     async def create_entity(request: Request) -> JSONResponse:
         """Create a new entity."""
         try:
@@ -138,7 +152,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             entity_data = EntityCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.entity_service.create_entity(
@@ -156,6 +170,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/entities/{entity_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_entity(request: Request) -> JSONResponse:
         """Update an existing entity."""
         try:
@@ -172,7 +187,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = EntityUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.entity_service.update_entity(
@@ -193,6 +208,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities/{entity_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_entity(request: Request) -> JSONResponse:
         """Delete an entity."""
         try:
@@ -267,6 +283,7 @@ def register(mcp: FastMCP):
 
     # Entity-Memory Links
     @mcp.custom_route("/api/v1/entities/{entity_id}/memories", methods=["POST"])
+    @writes_enabled_only
     async def link_entity_to_memory(request: Request) -> JSONResponse:
         """Link an entity to a memory."""
         try:
@@ -300,6 +317,7 @@ def register(mcp: FastMCP):
         return JSONResponse({"success": success})
 
     @mcp.custom_route("/api/v1/entities/{entity_id}/memories/{memory_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def unlink_entity_from_memory(request: Request) -> JSONResponse:
         """Remove link between entity and memory."""
         try:
@@ -382,6 +400,7 @@ def register(mcp: FastMCP):
         })
 
     @mcp.custom_route("/api/v1/entities/{entity_id}/relationships", methods=["POST"])
+    @writes_enabled_only
     async def create_entity_relationship(request: Request) -> JSONResponse:
         """Create a relationship between entities."""
         try:
@@ -400,7 +419,7 @@ def register(mcp: FastMCP):
             body["source_entity_id"] = source_entity_id
             relationship_data = EntityRelationshipCreate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.entity_service.create_entity_relationship(
@@ -421,6 +440,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/entities/relationships/{relationship_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_entity_relationship(request: Request) -> JSONResponse:
         """Update an entity relationship."""
         try:
@@ -437,7 +457,7 @@ def register(mcp: FastMCP):
             body = await request.json()
             update_data = EntityRelationshipUpdate(**body)
         except ValidationError as e:
-            return JSONResponse({"error": e.errors()}, status_code=400)
+            return JSONResponse({"error": validation_errors(e)}, status_code=400)
 
         try:
             write_result = await mcp.entity_service.update_entity_relationship(
@@ -459,6 +479,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/entities/relationships/{relationship_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_entity_relationship(request: Request) -> JSONResponse:
         """Delete an entity relationship."""
         try:

@@ -125,6 +125,58 @@ iterating:
 nix develop -c pytest tests/integration/ -q
 ```
 
+`tests/architecture` runs there too. It needs `import-linter` and `grimp`, which
+live in the `dev` dependency group, so the shell builds `forgetful-dev-env` from
+`deps.default` with the `dev` group added rather than widening the runtime
+environment. The runtime env feeds `packages.forgetful-ai` and the container,
+and architecture tooling does not belong in either.
+
+```bash
+nix develop -c pytest tests/architecture/ -q
+```
+
+The shell also installs `postgresql_16`, which is where the PostgreSQL tier's
+`pg_dump` and `psql` come from. Without them the backup tests inside that tier
+skip, and fail only when `CI` is set, so a machine without the client tools runs
+or skips them rather than passing them. The rest of the tier needs the server and
+is unaffected.
+
+It also provides the embedding model, the reranking model and the tokenizer
+blob, from the same fixtures `nix/test-fixtures.nix` builds for the sandboxed
+check. The shell sets `FASTEMBED_CACHE_DIR`, `TIKTOKEN_CACHE_DIR`,
+`FASTEMBED_LOCAL_FILES_ONLY`, `HF_HUB_OFFLINE` and `SSL_CERT_FILE` only when they
+are unset, so a developer behind a TLS-inspecting proxy keeps their own
+`SSL_CERT_FILE` and anyone who exports a value before entering the shell keeps
+it.
+
+Two consequences worth knowing. The app reads `FASTEMBED_CACHE_DIR` and
+`FASTEMBED_LOCAL_FILES_ONLY` as settings, and in pydantic-settings an environment
+variable outranks every `.env` file, so a value in `.env`, `docker/.env` or
+`~/.config/forgetful/.env` does not take effect inside the shell. Setting
+`EMBEDDING_MODEL` there to something outside the two pinned models and starting
+the server from the shell fails at startup for that reason; export the cache
+directory and the model together, or run outside the shell. Entering the shell
+may also fetch the fixtures first, for any command including `ruff` or
+`uv lock`. If you use Nix without trusted substituters the flake's cache does not
+apply, and a blocked `huggingface.co` means the shell will not open at all.
+
+Making the model-dependent tests an opt-in tier was the alternative, and it was
+rejected. Those tests are most of the suite, so a default run that skipped them
+would prove far less than CI does, which is the opposite of what a local run is
+for. Anyone experimenting with a different provider can override
+`FASTEMBED_CACHE_DIR`, `FASTEMBED_LOCAL_FILES_ONLY` and `HF_HUB_OFFLINE` in their
+own shell; the defaults suit the pinned models.
+
+One command runs the tiers CI runs:
+
+```bash
+nix develop --command pytest \
+  tests/architecture tests/integration tests/e2e_sqlite tests/e2e_provider_sessions
+```
+
+Plain `pytest`, not `uv run`: Nix owns the environment, and the uv runner still
+creates and syncs `.venv` from PyPI even with `--frozen`.
+
 ## Non-flake entry points
 
 `default.nix` and `shell.nix` exist for tooling without native flake support.

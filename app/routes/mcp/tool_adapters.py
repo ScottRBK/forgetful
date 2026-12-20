@@ -60,14 +60,29 @@ from app.routes.mcp.query_memory_format import (
     project_query_memory_result,
     require_query_memory_response_format,
 )
-from app.routes.plan_plugin_responses import PlanWriteResponse, TaskTransitionResponse
+from app.routes.plan_plugin_responses import (
+    CriterionWriteResponse,
+    PlanningDeleteResponse,
+    PlanWriteResponse,
+    TaskDependencyWriteResponse,
+    TaskTransitionResponse,
+    TaskWriteResponse,
+)
 from app.routes.write_plugin_responses import (
+    CodeArtifactDeleteResponse,
+    CodeArtifactWriteResponse,
+    DocumentDeleteResponse,
+    DocumentWriteResponse,
     EntityDeleteResponse,
     EntityRelationshipWriteResponse,
     EntityWriteResponse,
+    FileDeleteResponse,
+    FileWriteResponse,
     MemoryCreateWriteResponse,
     MemoryLifecycleResponse,
     MemoryUpdateResponse,
+    SkillDeleteResponse,
+    SkillWriteResponse,
 )
 from app.services.code_artifact_service import CodeArtifactService
 from app.services.document_service import DocumentService
@@ -280,8 +295,8 @@ class MemoryToolAdapters:
     async def query_memory(
         self,
         query: str,
-        query_context: str,
         ctx: Context,
+        query_context: str | None = None,
         k: int = 3,
         include_links: bool = True,
         max_links_per_primary: int = 5,
@@ -292,6 +307,16 @@ class MemoryToolAdapters:
     ) -> MemoryQueryResult | MemoryQueryCompactResult:
         """Adapter for query_memory tool"""
         response_format = require_query_memory_response_format(response_format)
+        # Required rather than optional here: an agent is the caller that can state a
+        # reason, and the shared model now accepts None for REST. execute_forgetful_tool
+        # passes arguments without annotation checks, so an explicit null or a non-string
+        # can reach this guard, as can an omitted argument now that it defaults to None.
+        # Reject every form that carries no reason with the one validation error, rather
+        # than failing on a missing argument or on calling a string method on None.
+        if not isinstance(query_context, str) or not query_context.strip():
+            raise ToolError(
+                "VALIDATION_ERROR: query_context must explain why the search is being performed",
+            )
 
         logger.info(
             "MCP Tool -> query_memory",
@@ -1156,11 +1181,19 @@ class CodeArtifactToolAdapters:
             agent_model=agent_model,
         )
 
-        artifact = await self.code_artifact_service.create_code_artifact(
-            user_id=user.id, artifact_data=artifact_data,
-        )
+        try:
+            write_result = await self.code_artifact_service.create_code_artifact(
+                user_id=user.id, artifact_data=artifact_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return artifact
+        return CodeArtifactWriteResponse(
+            **write_result.artifact.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def get_code_artifact(self, artifact_id: int, ctx: Context) -> CodeArtifact:
         """Adapter for get_code_artifact tool"""
@@ -1235,23 +1268,39 @@ class CodeArtifactToolAdapters:
 
         artifact_data = CodeArtifactUpdate(**updated_dict)
 
-        artifact = await self.code_artifact_service.update_code_artifact(
-            user_id=user.id,
-            artifact_id=artifact_id,
-            artifact_data=artifact_data,
-        )
+        try:
+            write_result = await self.code_artifact_service.update_code_artifact(
+                user_id=user.id,
+                artifact_id=artifact_id,
+                artifact_data=artifact_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return artifact
+        return CodeArtifactWriteResponse(
+            **write_result.artifact.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def delete_code_artifact(self, artifact_id: int, ctx: Context) -> dict:
         """Adapter for delete_code_artifact tool"""
         user = await get_user_from_auth(ctx)
 
-        result = await self.code_artifact_service.delete_code_artifact(
-            user_id=user.id, artifact_id=artifact_id,
-        )
+        try:
+            delete_result = await self.code_artifact_service.delete_code_artifact(
+                user_id=user.id, artifact_id=artifact_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return {"success": result, "deleted_id": artifact_id}
+        response = CodeArtifactDeleteResponse(
+            success=delete_result.deleted, plugin_warnings=delete_result.plugin_warnings,
+        )
+        return {**response.model_dump(), "deleted_id": artifact_id}
 
 
 def create_code_artifact_adapters(
@@ -1323,11 +1372,18 @@ class DocumentToolAdapters:
             agent_model=agent_model,
         )
 
-        document = await self.document_service.create_document(
-            user_id=user.id, document_data=document_data,
-        )
+        try:
+            write_result = await self.document_service.create_document(
+                user_id=user.id, document_data=document_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return document
+        return DocumentWriteResponse(
+            **write_result.document.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def get_document(self, document_id: int, ctx: Context) -> Document:
         """Adapter for get_document tool"""
@@ -1404,23 +1460,53 @@ class DocumentToolAdapters:
 
         document_data = DocumentUpdate(**updated_dict)
 
-        document = await self.document_service.update_document(
-            user_id=user.id,
-            document_id=document_id,
-            document_data=document_data,
-        )
+        try:
+            write_result = await self.document_service.update_document(
+                user_id=user.id,
+                document_id=document_id,
+                document_data=document_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return document
+        return DocumentWriteResponse(
+            **write_result.document.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def delete_document(self, document_id: int, ctx: Context) -> dict:
         """Adapter for delete_document tool"""
         user = await get_user_from_auth(ctx)
 
-        result = await self.document_service.delete_document(
+        try:
+            delete_result = await self.document_service.delete_document(
+                user_id=user.id, document_id=document_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+
+        response = DocumentDeleteResponse(
+            success=delete_result.deleted, plugin_warnings=delete_result.plugin_warnings,
+        )
+        return {**response.model_dump(), "deleted_id": document_id}
+
+    async def get_document_memories(self, document_id: int, ctx: Context) -> dict:
+        """Adapter for get_document_memories tool"""
+        document_id = _coerce_int_id(document_id, "document_id")
+        user = await get_user_from_auth(ctx)
+
+        memory_ids, count, memories = await self.document_service.get_document_memories(
             user_id=user.id, document_id=document_id,
         )
 
-        return {"success": result, "deleted_id": document_id}
+        return {
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        }
 
 
 def create_document_adapters(
@@ -1434,6 +1520,7 @@ def create_document_adapters(
         "list_documents": adapters.list_documents,
         "update_document": adapters.update_document,
         "delete_document": adapters.delete_document,
+        "get_document_memories": adapters.get_document_memories,
     }
 
 
@@ -2012,6 +2099,18 @@ class PlanToolAdapters:
             return None
         return PlanWriteResponse(**result.plan.model_dump(), plugin_warnings=result.plugin_warnings)
 
+    async def delete_plan(self, plan_id: int, ctx: Context):
+        user = await get_user_from_auth(ctx)
+        try:
+            result = await self.plan_service.delete_plan(user_id=user.id, plan_id=plan_id)
+        except PlanPluginRejectedError as exc:
+            raise ToolError(f"PLAN_PLUGIN_REJECTED: {exc}") from None
+        except PlanPluginUnavailableError as exc:
+            raise ToolError(f"PLAN_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
+
     async def get_plan(self, plan_id: int, ctx: Context):
         plan_id = _coerce_int_id(plan_id, "plan_id")
         user = await get_user_from_auth(ctx)
@@ -2042,6 +2141,7 @@ def create_plan_adapters(plan_service, user_service) -> dict[str, Any]:
     return {
         "create_plan": adapters.create_plan,
         "update_plan": adapters.update_plan,
+        "delete_plan": adapters.delete_plan,
         "get_plan": adapters.get_plan,
         "list_plans": adapters.list_plans,
     }
@@ -2103,7 +2203,18 @@ class TaskToolAdapters:
             agent_version=agent_version,
             agent_model=agent_model,
         )
-        return await self.task_service.create_task(user_id=user.id, task_data=task_data)
+        try:
+            write_result = await self.task_service.create_task(
+                user_id=user.id, task_data=task_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+
+        return TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def update_task(
         self,
@@ -2139,9 +2250,32 @@ class TaskToolAdapters:
             agent_model=agent_model,
         )
         task_data = TaskUpdate(**updated_dict)
-        return await self.task_service.update_task(
-            user_id=user.id, task_id=task_id, task_data=task_data,
+        try:
+            write_result = await self.task_service.update_task(
+                user_id=user.id, task_id=task_id, task_data=task_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        if not write_result:
+            return None
+        return TaskWriteResponse(
+            **write_result.task.model_dump(), plugin_warnings=write_result.plugin_warnings,
         )
+
+    async def delete_task(self, task_id: int, ctx: Context):
+        task_id = _coerce_int_id(task_id, "task_id")
+        user = await get_user_from_auth(ctx)
+        try:
+            result = await self.task_service.delete_task(user_id=user.id, task_id=task_id)
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
     async def get_task(self, task_id: int, ctx: Context):
         user = await get_user_from_auth(ctx)
@@ -2201,9 +2335,17 @@ class TaskToolAdapters:
             )
         task_id = self._action_id(task_id, "task_id")
         user = await get_user_from_auth(ctx)
-        return await self.task_service.claim_task(
-            user_id=user.id, task_id=task_id,
-            agent_id=agent_id, expected_version=version,
+        try:
+            claim_result = await self.task_service.claim_task(
+                user_id=user.id, task_id=task_id,
+                agent_id=agent_id, expected_version=version,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return TaskTransitionResponse(
+            **claim_result.task.model_dump(), plugin_warnings=claim_result.plugin_warnings,
         )
 
     async def transition_task(
@@ -2230,10 +2372,15 @@ class TaskToolAdapters:
             ) from None
         task_id = self._action_id(task_id, "task_id")
         user = await get_user_from_auth(ctx)
-        result = await self.task_service.transition_task(
-            user_id=user.id, task_id=task_id,
-            new_state=new_state, expected_version=version,
-        )
+        try:
+            result = await self.task_service.transition_task(
+                user_id=user.id, task_id=task_id,
+                new_state=new_state, expected_version=version,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
         return TaskTransitionResponse(**result.task.model_dump(), plugin_warnings=result.plugin_warnings)
 
     async def add_criterion(
@@ -2244,9 +2391,18 @@ class TaskToolAdapters:
     ):
         from app.models.plan_models import CriterionCreate
         user = await get_user_from_auth(ctx)
-        return await self.task_service.add_criterion(
-            user_id=user.id, task_id=task_id,
-            criterion_data=CriterionCreate(description=description),
+        try:
+            write_result = await self.task_service.add_criterion(
+                user_id=user.id, task_id=task_id,
+                criterion_data=CriterionCreate(description=description),
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def verify_criterion(
@@ -2257,17 +2413,33 @@ class TaskToolAdapters:
     ):
         from app.models.plan_models import CriterionUpdate
         user = await get_user_from_auth(ctx)
-        return await self.task_service.update_criterion(
-            user_id=user.id, criterion_id=criterion_id,
-            criterion_data=CriterionUpdate(met=met),
+        try:
+            write_result = await self.task_service.update_criterion(
+                user_id=user.id, criterion_id=criterion_id,
+                criterion_data=CriterionUpdate(met=met),
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return CriterionWriteResponse(
+            **write_result.criterion.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def delete_criterion(self, criterion_id: int, ctx: Context):
         user = await get_user_from_auth(ctx)
-        success = await self.task_service.delete_criterion(
-            user_id=user.id, criterion_id=criterion_id,
-        )
-        return {"success": success}
+        try:
+            result = await self.task_service.delete_criterion(
+                user_id=user.id, criterion_id=criterion_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
     async def add_dependency(
         self,
@@ -2279,9 +2451,18 @@ class TaskToolAdapters:
         task_id = self._action_id(task_id, "task_id")
         depends_on_task_id = self._action_id(depends_on_task_id, "depends_on_task_id")
         user = await get_user_from_auth(ctx)
-        return await self.task_service.add_dependency(
-            user_id=user.id, task_id=task_id,
-            depends_on_task_id=depends_on_task_id,
+        try:
+            write_result = await self.task_service.add_dependency(
+                user_id=user.id, task_id=task_id,
+                depends_on_task_id=depends_on_task_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return TaskDependencyWriteResponse(
+            **write_result.dependency.model_dump(),
+            plugin_warnings=write_result.plugin_warnings,
         )
 
     async def remove_dependency(
@@ -2291,11 +2472,18 @@ class TaskToolAdapters:
         ctx: Context,
     ):
         user = await get_user_from_auth(ctx)
-        success = await self.task_service.remove_dependency(
-            user_id=user.id, task_id=task_id,
-            depends_on_task_id=depends_on_task_id,
-        )
-        return {"success": success}
+        try:
+            result = await self.task_service.remove_dependency(
+                user_id=user.id, task_id=task_id,
+                depends_on_task_id=depends_on_task_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+        return PlanningDeleteResponse(
+            success=result.success, plugin_warnings=result.plugin_warnings,
+        ).model_dump()
 
 
 def create_task_adapters(task_service, user_service) -> dict[str, Any]:
@@ -2304,6 +2492,7 @@ def create_task_adapters(task_service, user_service) -> dict[str, Any]:
     return {
         "create_task": adapters.create_task,
         "update_task": adapters.update_task,
+        "delete_task": adapters.delete_task,
         "get_task": adapters.get_task,
         "query_tasks": adapters.query_tasks,
         "claim_task": adapters.claim_task,
@@ -2371,11 +2560,18 @@ class FileToolAdapters:
             agent_model=agent_model,
         )
 
-        file = await self.file_service.create_file(
-            user_id=user.id, file_data=file_data,
-        )
+        try:
+            write_result = await self.file_service.create_file(
+                user_id=user.id, file_data=file_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return file
+        return FileWriteResponse(
+            **write_result.file.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def get_file(self, file_id: int, ctx: Context):
         """Adapter for get_file tool"""
@@ -2452,23 +2648,53 @@ class FileToolAdapters:
 
         file_data = FileUpdate(**updated_dict)
 
-        file = await self.file_service.update_file(
-            user_id=user.id,
-            file_id=file_id,
-            file_data=file_data,
-        )
+        try:
+            write_result = await self.file_service.update_file(
+                user_id=user.id,
+                file_id=file_id,
+                file_data=file_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return file
+        return FileWriteResponse(
+            **write_result.file.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def delete_file(self, file_id: int, ctx: Context) -> dict:
         """Adapter for delete_file tool"""
         user = await get_user_from_auth(ctx)
 
-        result = await self.file_service.delete_file(
+        try:
+            delete_result = await self.file_service.delete_file(
+                user_id=user.id, file_id=file_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
+
+        response = FileDeleteResponse(
+            success=delete_result.deleted, plugin_warnings=delete_result.plugin_warnings,
+        )
+        return {**response.model_dump(), "deleted_id": file_id}
+
+    async def get_file_memories(self, file_id: int, ctx: Context) -> dict:
+        """Adapter for get_file_memories tool"""
+        file_id = _coerce_int_id(file_id, "file_id")
+        user = await get_user_from_auth(ctx)
+
+        memory_ids, count, memories = await self.file_service.get_file_memories(
             user_id=user.id, file_id=file_id,
         )
 
-        return {"success": result, "deleted_id": file_id}
+        return {
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        }
 
 
 def create_file_adapters(file_service, user_service: UserService) -> dict[str, Any]:
@@ -2480,6 +2706,7 @@ def create_file_adapters(file_service, user_service: UserService) -> dict[str, A
         "list_files": adapters.list_files,
         "update_file": adapters.update_file,
         "delete_file": adapters.delete_file,
+        "get_file_memories": adapters.get_file_memories,
     }
 
 
@@ -2546,11 +2773,18 @@ class SkillToolAdapters:
             agent_model=agent_model,
         )
 
-        skill = await self.skill_service.create_skill(
-            user_id=user.id, skill_data=skill_data,
-        )
+        try:
+            write_result = await self.skill_service.create_skill(
+                user_id=user.id, skill_data=skill_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return skill
+        return SkillWriteResponse(
+            **write_result.skill.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def get_skill(self, skill_id: int, ctx: Context):
         """Adapter for get_skill tool"""
@@ -2635,23 +2869,38 @@ class SkillToolAdapters:
 
         skill_data = SkillUpdate(**updated_dict)
 
-        skill = await self.skill_service.update_skill(
-            user_id=user.id,
-            skill_id=skill_id,
-            skill_data=skill_data,
-        )
+        try:
+            write_result = await self.skill_service.update_skill(
+                user_id=user.id,
+                skill_id=skill_id,
+                skill_data=skill_data,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return skill
+        return SkillWriteResponse(
+            **write_result.skill.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def delete_skill(self, skill_id: int, ctx: Context) -> dict:
         """Adapter for delete_skill tool"""
         user = await get_user_from_auth(ctx)
 
-        result = await self.skill_service.delete_skill(
-            user_id=user.id, skill_id=skill_id,
-        )
+        try:
+            delete_result = await self.skill_service.delete_skill(
+                user_id=user.id, skill_id=skill_id,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return {"success": result, "deleted_id": skill_id}
+        response = SkillDeleteResponse(
+            success=delete_result.deleted, plugin_warnings=delete_result.plugin_warnings,
+        )
+        return {**response.model_dump(), "deleted_id": skill_id}
 
     async def search_skills(
         self,
@@ -2686,14 +2935,21 @@ class SkillToolAdapters:
         """Adapter for import_skill tool"""
         user = await get_user_from_auth(ctx)
 
-        skill = await self.skill_service.import_skill(
-            user_id=user.id,
-            skill_md_content=skill_md_content,
-            project_id=project_id,
-            importance=importance,
-        )
+        try:
+            write_result = await self.skill_service.import_skill(
+                user_id=user.id,
+                skill_md_content=skill_md_content,
+                project_id=project_id,
+                importance=importance,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
-        return skill
+        return SkillWriteResponse(
+            **write_result.skill.model_dump(), plugin_warnings=write_result.plugin_warnings,
+        )
 
     async def export_skill(self, skill_id: int, ctx: Context) -> str:
         """Adapter for export_skill tool"""
@@ -2828,9 +3084,14 @@ class SkillToolAdapters:
         parsed = SkillBundle.model_validate(bundle)
         self._require_bundle_resource_tools(ctx, {r.kind for r in parsed.resources}, write=True)
         user = await get_user_from_auth(ctx)
-        return await self.skill_service.import_skill_bundle(
-            user.id, parsed, project_id=project_id, importance=importance,
-        )
+        try:
+            return await self.skill_service.import_skill_bundle(
+                user.id, parsed, project_id=project_id, importance=importance,
+            )
+        except WritePluginRejectedError as exc:
+            raise ToolError(f"WRITE_PLUGIN_REJECTED: {exc}") from None
+        except WritePluginUnavailableError as exc:
+            raise ToolError(f"WRITE_PLUGIN_UNAVAILABLE: {exc}") from None
 
     @safe_bundle_validation
     async def export_skill_bundle(

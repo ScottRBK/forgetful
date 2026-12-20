@@ -15,12 +15,14 @@ from app.models.code_artifact_models import (
     CodeArtifact,
     CodeArtifactCreate,
     CodeArtifactSummary,
+    CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
 from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 from app.models.entity_models import (
@@ -37,9 +39,15 @@ from app.models.file_models import (
     File,
     FileCreate,
     FileSummary,
+    FileTitleEntry,
     FileUpdate,
 )
-from app.models.memory_models import Memory, MemoryCreate, MemoryUpdate
+from app.models.memory_models import (
+    Memory,
+    MemoryCreate,
+    MemoryTitleEntry,
+    MemoryUpdate,
+)
 from app.models.plan_models import (
     Criterion,
     CriterionCreate,
@@ -55,6 +63,7 @@ from app.models.plan_models import (
     TaskPriority,
     TaskState,
     TaskSummary,
+    TaskTitleEntry,
     TaskUpdate,
 )
 from app.models.project_models import (
@@ -92,6 +101,7 @@ from app.services.project_service import ProjectService
 from app.services.skill_service import SkillService
 from app.services.task_service import TaskService
 from app.services.user_service import UserService
+from app.utils.text_folding import fold_ascii
 
 
 class InMemoryUserRepository(UserRepository):
@@ -250,7 +260,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         self,
         user_id: UUID,
         query: str,
-        query_context: str,
+        query_context: str | None,
         k: int,
         importance_threshold: int | None,
         project_ids: list[int] | None,
@@ -285,7 +295,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         self,
         user_id: UUID,
         query: str,
-        query_context: str,
+        query_context: str | None,
         k: int,
         importance_threshold: int | None,
         project_ids: list[int] | None,
@@ -602,6 +612,52 @@ class InMemoryMemoryRepository(MemoryRepository):
         paginated = memories[offset : offset + limit]
 
         return paginated, total
+
+    async def get_memory_links_incident_to(
+        self,
+        user_id: UUID,
+        memory_ids: list[int],
+        project_ids: list[int] | None = None,
+    ) -> list[tuple[int, int]]:
+        """Links touching any of ``memory_ids``, both ends inside the filtered set."""
+        if not memory_ids:
+            return []
+        user_memories = self._memories.get(user_id, {})
+        wanted = set(memory_ids)
+
+        def visible(memory) -> bool:
+            if memory.is_obsolete:
+                return False
+            if project_ids:
+                return any(pid in memory.project_ids for pid in project_ids)
+            return True
+
+        links: list[tuple[int, int]] = []
+        for source_id, targets in self._links.items():
+            for target_id in targets:
+                if source_id not in wanted and target_id not in wanted:
+                    continue
+                source = user_memories.get(source_id)
+                target = user_memories.get(target_id)
+                if source is None or target is None:
+                    continue
+                if visible(source) and visible(target):
+                    links.append((source_id, target_id))
+        return links
+
+    async def list_titles_by_ids(
+        self, user_id: UUID, memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not memory_ids:
+            return []
+        user_memories = self._memories.get(user_id, {})
+        by_id = {mid: mem.title for mid, mem in user_memories.items() if mid in set(memory_ids)}
+        return [
+            MemoryTitleEntry(id=memory_id, title=by_id[memory_id])
+            for memory_id in memory_ids
+            if memory_id in by_id
+        ]
 
     async def unlink_memories(
         self,
@@ -969,6 +1025,20 @@ class InMemoryCodeArtifactRepository(CodeArtifactRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_titles_by_ids(
+        self, user_id: UUID, artifact_ids: list[int],
+    ) -> list[CodeArtifactTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not artifact_ids:
+            return []
+        user_artifacts = self._artifacts.get(user_id, {})
+        by_id = {aid: art.title for aid, art in user_artifacts.items() if aid in set(artifact_ids)}
+        return [
+            CodeArtifactTitleEntry(id=artifact_id, title=by_id[artifact_id])
+            for artifact_id in artifact_ids
+            if artifact_id in by_id
+        ]
+
     async def update_code_artifact(
         self, user_id: UUID, artifact_id: int, artifact_data: CodeArtifactUpdate,
     ) -> CodeArtifact:
@@ -1021,7 +1091,17 @@ class InMemoryDocumentRepository(DocumentRepository):
 
     def __init__(self):
         self._documents: dict[UUID, dict[int, Document]] = {}
+        self._document_memory_links: dict[int, set[int]] = {}
+        self._memory_titles: dict[int, str] = {}
         self._next_id = 1
+
+    def set_memory_title(self, memory_id: int, title: str) -> None:
+        """Test helper: register a title for a memory_id (mimics a real Memory row)"""
+        self._memory_titles[memory_id] = title
+
+    def link_memory(self, document_id: int, memory_id: int) -> None:
+        """Test helper: record a document-memory link (mimics the association table)"""
+        self._document_memory_links.setdefault(document_id, set()).add(memory_id)
 
     async def create_document(
         self, user_id: UUID, document_data: DocumentCreate,
@@ -1095,6 +1175,20 @@ class InMemoryDocumentRepository(DocumentRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_titles_by_ids(
+        self, user_id: UUID, document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not document_ids:
+            return []
+        user_documents = self._documents.get(user_id, {})
+        by_id = {did: doc.title for did, doc in user_documents.items() if did in set(document_ids)}
+        return [
+            DocumentTitleEntry(id=document_id, title=by_id[document_id])
+            for document_id in document_ids
+            if document_id in by_id
+        ]
+
     async def update_document(
         self, user_id: UUID, document_id: int, document_data: DocumentUpdate,
     ) -> Document:
@@ -1117,8 +1211,24 @@ class InMemoryDocumentRepository(DocumentRepository):
         user_documents = self._documents.get(user_id, {})
         if document_id in user_documents:
             del user_documents[document_id]
+            self._document_memory_links.pop(document_id, None)
             return True
         return False
+
+    async def get_document_memories(
+        self, user_id: UUID, document_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all (memory_id, title) pairs linked to a specific document"""
+        document = await self.get_document_by_id(user_id, document_id)
+        if not document:
+            from app.exceptions import NotFoundError
+
+            raise NotFoundError(f"Document {document_id} not found")
+
+        memory_ids = self._document_memory_links.get(document_id, set())
+        return sorted(
+            (mid, self._memory_titles.get(mid, f"Memory {mid}")) for mid in memory_ids
+        )
 
 
 @pytest.fixture
@@ -1147,7 +1257,17 @@ class InMemoryFileRepository(FileRepository):
 
     def __init__(self):
         self._files: dict[UUID, dict[int, File]] = {}
+        self._file_memory_links: dict[int, set[int]] = {}
+        self._memory_titles: dict[int, str] = {}
         self._next_id = 1
+
+    def set_memory_title(self, memory_id: int, title: str) -> None:
+        """Test helper: register a title for a memory_id (mimics a real Memory row)"""
+        self._memory_titles[memory_id] = title
+
+    def link_memory(self, file_id: int, memory_id: int) -> None:
+        """Test helper: record a file-memory link (mimics the association table)"""
+        self._file_memory_links.setdefault(file_id, set()).add(memory_id)
 
     async def create_file(
         self, user_id: UUID, file_data: FileCreate,
@@ -1220,6 +1340,24 @@ class InMemoryFileRepository(FileRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_titles_by_ids(
+        self, user_id: UUID, file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field.
+        """
+        if not file_ids:
+            return []
+        user_files = self._files.get(user_id, {})
+        by_id = {fid: f.filename for fid, f in user_files.items() if fid in set(file_ids)}
+        return [
+            FileTitleEntry(id=file_id, title=by_id[file_id])
+            for file_id in file_ids
+            if file_id in by_id
+        ]
+
     async def update_file(
         self, user_id: UUID, file_id: int, file_data: FileUpdate,
     ) -> File:
@@ -1243,8 +1381,24 @@ class InMemoryFileRepository(FileRepository):
         user_files = self._files.get(user_id, {})
         if file_id in user_files:
             del user_files[file_id]
+            self._file_memory_links.pop(file_id, None)
             return True
         return False
+
+    async def get_file_memories(
+        self, user_id: UUID, file_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all (memory_id, title) pairs linked to a specific file"""
+        stored = await self.get_file_by_id(user_id, file_id)
+        if not stored:
+            from app.exceptions import NotFoundError
+
+            raise NotFoundError(f"File {file_id} not found")
+
+        memory_ids = self._file_memory_links.get(file_id, set())
+        return sorted(
+            (mid, self._memory_titles.get(mid, f"Memory {mid}")) for mid in memory_ids
+        )
 
 
 @pytest.fixture
@@ -1336,6 +1490,7 @@ class InMemoryEntityRepository(EntityRepository):
         project_ids: list[int] | None = None,
         entity_type: EntityType | None = None,
         tags: list[str] | None = None,
+        q: str | None = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[EntitySummary], int]:
@@ -1350,6 +1505,15 @@ class InMemoryEntityRepository(EntityRepository):
             entities = [e for e in entities if e.entity_type == entity_type]
         if tags:
             entities = [e for e in entities if any(t in e.tags for t in tags)]
+        if q is not None:
+            folded_q = fold_ascii(q)
+
+            def matches_q(entity: Entity) -> bool:
+                if folded_q in fold_ascii(entity.name):
+                    return True
+                return any(folded_q in fold_ascii(alias) for alias in entity.aka)
+
+            entities = [e for e in entities if matches_q(e)]
 
         # Sort by created_at (newest first), then by id for deterministic ordering
         entities.sort(key=lambda e: (e.created_at, e.id), reverse=True)
@@ -1908,6 +2072,7 @@ class InMemoryTaskRepository(TaskRepository):
                     criteria_met=sum(1 for c in criteria if c.met),
                     criteria_total=len(criteria),
                     blocked=dep_tasks_not_done,
+                    dependency_ids=deps,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ),
@@ -1921,6 +2086,20 @@ class InMemoryTaskRepository(TaskRepository):
         rows = await self.list_tasks(user_id=user_id, plan_id=plan_id, state=state, priority=priority, assigned_agent=assigned_agent)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=False)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_titles_by_ids(
+        self, user_id: UUID, task_ids: list[int],
+    ) -> list[TaskTitleEntry]:
+        """In-memory mirror of the batched id-to-title lookup."""
+        if not task_ids:
+            return []
+        user_tasks = self._tasks.get(user_id, {})
+        by_id = {tid: task.title for tid, task in user_tasks.items() if tid in set(task_ids)}
+        return [
+            TaskTitleEntry(id=task_id, title=by_id[task_id])
+            for task_id in task_ids
+            if task_id in by_id
+        ]
 
     async def list_tasks_for_user(
         self,
@@ -1959,6 +2138,7 @@ class InMemoryTaskRepository(TaskRepository):
                     criteria_met=sum(1 for c in criteria if c.met),
                     criteria_total=len(criteria),
                     blocked=dep_tasks_not_done,
+                    dependency_ids=deps,
                     created_at=t.created_at,
                     updated_at=t.updated_at,
                 ),
@@ -2133,11 +2313,11 @@ class InMemoryTaskRepository(TaskRepository):
     async def get_dependencies(self, user_id: UUID, task_id: int) -> list[int]:
         """Get IDs of tasks that this task depends on."""
         user_deps = self._dependencies.get(user_id, {})
-        return [
+        return sorted(
             dep.depends_on_task_id
             for dep in user_deps.values()
             if dep.task_id == task_id
-        ]
+        )
 
     async def get_dependents(self, user_id: UUID, task_id: int) -> list[int]:
         """Get IDs of tasks that depend on this task."""
@@ -2456,6 +2636,7 @@ _SQLITE_RUNTIME_FIELDS = [
     "RERANKING_ENABLED",
     "FORGETFUL_SCOPES",
     "SKILLS_ENABLED",
+    "SESSIONS_ENABLED",
     "FILES_ENABLED",
     "PLANNING_ENABLED",
     "ACTIVITY_ENABLED",
@@ -2478,6 +2659,7 @@ def sqlite_runtime_settings():
     settings.RERANKING_ENABLED = False
     settings.FORGETFUL_SCOPES = "*"
     settings.SKILLS_ENABLED = False
+    settings.SESSIONS_ENABLED = False
     settings.FILES_ENABLED = False
     settings.PLANNING_ENABLED = False
     settings.ACTIVITY_ENABLED = False
@@ -2526,6 +2708,45 @@ plugin = EntityPlugin(before_save={"create": decide, "update": decide, "delete":
 
 
 @pytest.fixture
+def document_plugin_runtime(sqlite_runtime_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.bootstrap.check_first_run_models", lambda: None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module_name = "runtime_document_checks"
+    (tmp_path / f"{module_name}.py").write_text("""
+from app.models.write_plugin_models import WriteDecision
+from app.protocols.write_plugin_protocol import DocumentPlugin
+
+async def decide(request):
+    if request.operation == "delete":
+        tags = request.previous.tags if request.previous else []
+        if "delete_blocked" in tags:
+            return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+        if "delete_warn" in tags:
+            return WriteDecision(outcome="warn", message="Check the source.", code="source")
+        if "delete_error" in tags:
+            raise RuntimeError("SECRET")
+        return WriteDecision(outcome="allow")
+    if request.proposed and "blocked" in request.proposed.tags:
+        return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+    if request.proposed and "warn" in request.proposed.tags:
+        return WriteDecision(outcome="warn", message="Check the source.", code="source")
+    if request.proposed and "error" in request.proposed.tags:
+        raise RuntimeError("SECRET")
+    return WriteDecision(outcome="allow")
+
+plugin = DocumentPlugin(before_save={"create": decide, "update": decide, "delete": decide})
+""")
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "DOCUMENT_WRITE_PLUGIN", f"{module_name}:plugin")
+    monkeypatch.setattr(settings, "DOCUMENT_WRITE_PLUGIN_MODE", "enforce")
+    yield module_name
+    import sys
+
+    sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
 async def entity_store(sqlite_runtime_settings, monkeypatch):
     from app.config.settings import settings
     from app.events import EventBus
@@ -2541,6 +2762,31 @@ async def entity_store(sqlite_runtime_settings, monkeypatch):
     repo = SqliteEntityRepository(db)
     user = await UserService(SqliteUserRepository(db)).get_or_create_user(
         UserCreate(external_id="entity-plugin-test", name="Entity plugin", email="ep@example.com"),
+    )
+    bus = EventBus()
+    try:
+        yield repo, user.id, bus
+    finally:
+        await bus.wait_for_pending()
+        await db.dispose()
+
+
+@pytest.fixture
+async def document_store(sqlite_runtime_settings, monkeypatch):
+    from app.config.settings import settings
+    from app.events import EventBus
+    from app.models.user_models import UserCreate
+    from app.repositories.sqlite.document_repository import SqliteDocumentRepository
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+    from app.services.user_service import UserService
+
+    monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", False)
+    db = SqliteDatabaseAdapter()
+    await db.init_db()
+    repo = SqliteDocumentRepository(db)
+    user = await UserService(SqliteUserRepository(db)).get_or_create_user(
+        UserCreate(external_id="document-plugin-test", name="Document plugin", email="dp@example.com"),
     )
     bus = EventBus()
     try:
@@ -2590,3 +2836,330 @@ plugin = EntityRelationshipPlugin(
     import sys
 
     sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
+def code_artifact_plugin_runtime(sqlite_runtime_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.bootstrap.check_first_run_models", lambda: None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module_name = "runtime_code_artifact_checks"
+    (tmp_path / f"{module_name}.py").write_text("""
+from app.models.write_plugin_models import PluginWarning, WriteDecision
+from app.protocols.write_plugin_protocol import CodeArtifactPlugin
+
+async def decide(request):
+    if request.operation == "delete":
+        tags = request.previous.tags if request.previous else []
+        if "delete_blocked" in tags:
+            return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+        if "delete_warn" in tags:
+            return WriteDecision(outcome="warn", message="Check the source.", code="source")
+        if "delete_error" in tags:
+            raise RuntimeError("SECRET")
+        return WriteDecision(outcome="allow")
+    if request.proposed and "blocked" in request.proposed.tags:
+        return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+    if request.proposed and "warn" in request.proposed.tags:
+        return WriteDecision(outcome="warn", message="Check the source.", code="source")
+    if request.proposed and "error" in request.proposed.tags:
+        raise RuntimeError("SECRET")
+    return WriteDecision(outcome="allow")
+
+plugin = CodeArtifactPlugin(
+    before_save={"create": decide, "update": decide, "delete": decide},
+)
+""")
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "CODE_ARTIFACT_WRITE_PLUGIN", f"{module_name}:plugin")
+    monkeypatch.setattr(settings, "CODE_ARTIFACT_WRITE_PLUGIN_MODE", "enforce")
+    yield module_name
+    import sys
+
+    sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
+async def code_artifact_store(sqlite_runtime_settings, monkeypatch):
+    from app.config.settings import settings
+    from app.events import EventBus
+    from app.models.user_models import UserCreate
+    from app.repositories.sqlite.code_artifact_repository import (
+        SqliteCodeArtifactRepository,
+    )
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+    from app.services.user_service import UserService
+
+    monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", False)
+    db = SqliteDatabaseAdapter()
+    await db.init_db()
+    repo = SqliteCodeArtifactRepository(db)
+    user = await UserService(SqliteUserRepository(db)).get_or_create_user(
+        UserCreate(
+            external_id="code-artifact-plugin-test",
+            name="Code artifact plugin",
+            email="cap@example.com",
+        ),
+    )
+    bus = EventBus()
+    try:
+        yield repo, user.id, bus
+    finally:
+        await bus.wait_for_pending()
+        await db.dispose()
+
+@pytest.fixture
+def file_plugin_runtime(sqlite_runtime_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.bootstrap.check_first_run_models", lambda: None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module_name = "runtime_file_checks"
+    (tmp_path / f"{module_name}.py").write_text("""
+from app.models.write_plugin_models import PluginWarning, WriteDecision
+from app.protocols.write_plugin_protocol import FilePlugin
+
+async def decide(request):
+    if request.operation == "delete":
+        tags = request.previous.tags if request.previous else []
+        if "delete_blocked" in tags:
+            return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+        if "delete_warn" in tags:
+            return WriteDecision(outcome="warn", message="Check the source.", code="source")
+        if "delete_error" in tags:
+            raise RuntimeError("SECRET")
+        return WriteDecision(outcome="allow")
+    if request.proposed and "blocked" in request.proposed.tags:
+        return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+    if request.proposed and "warn" in request.proposed.tags:
+        return WriteDecision(outcome="warn", message="Check the source.", code="source")
+    if request.proposed and "error" in request.proposed.tags:
+        raise RuntimeError("SECRET")
+    return WriteDecision(outcome="allow")
+
+async def after(request):
+    if "after_warn" in request.saved.tags:
+        return PluginWarning(message="Post-save check.", code="post")
+    return None
+
+plugin = FilePlugin(
+    before_save={"create": decide, "update": decide, "delete": decide},
+    after_save={"create": after, "update": after},
+)
+""")
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "FILE_WRITE_PLUGIN", f"{module_name}:plugin")
+    monkeypatch.setattr(settings, "FILE_WRITE_PLUGIN_MODE", "enforce")
+    yield module_name
+    import sys
+
+    sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
+async def file_store(sqlite_runtime_settings, monkeypatch):
+    from app.config.settings import settings
+    from app.events import EventBus
+    from app.models.user_models import UserCreate
+    from app.repositories.sqlite.file_repository import SqliteFileRepository
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+    from app.services.user_service import UserService
+
+    monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", False)
+    db = SqliteDatabaseAdapter()
+    await db.init_db()
+    repo = SqliteFileRepository(db)
+    user = await UserService(SqliteUserRepository(db)).get_or_create_user(
+        UserCreate(external_id="file-plugin-test", name="File plugin", email="fp@example.com"),
+    )
+    bus = EventBus()
+    try:
+        yield repo, user.id, bus
+    finally:
+        await bus.wait_for_pending()
+        await db.dispose()
+
+
+@pytest.fixture
+def skill_plugin_runtime(sqlite_runtime_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.bootstrap.check_first_run_models", lambda: None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module_name = "runtime_skill_checks"
+    (tmp_path / f"{module_name}.py").write_text("""
+from app.models.write_plugin_models import PluginWarning, WriteDecision
+from app.protocols.write_plugin_protocol import SkillPlugin
+
+async def decide(request):
+    if request.operation == "delete":
+        tags = request.previous.tags if request.previous else []
+        if "delete_blocked" in tags:
+            return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+        if "delete_warn" in tags:
+            return WriteDecision(outcome="warn", message="Check the source.", code="source")
+        if "delete_error" in tags:
+            raise RuntimeError("SECRET")
+        return WriteDecision(outcome="allow")
+    if request.proposed and "blocked" in request.proposed.tags:
+        return WriteDecision(outcome="reject", message="Remove the blocked tag.")
+    if request.proposed and "warn" in request.proposed.tags:
+        return WriteDecision(outcome="warn", message="Check the source.", code="source")
+    if request.proposed and "error" in request.proposed.tags:
+        raise RuntimeError("SECRET")
+    return WriteDecision(outcome="allow")
+
+plugin = SkillPlugin(
+    before_save={"create": decide, "update": decide, "delete": decide},
+)
+""")
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "SKILLS_ENABLED", True)
+    monkeypatch.setattr(settings, "SKILL_WRITE_PLUGIN", f"{module_name}:plugin")
+    monkeypatch.setattr(settings, "SKILL_WRITE_PLUGIN_MODE", "enforce")
+    yield module_name
+    import sys
+
+    sys.modules.pop(module_name, None)
+
+
+class _SkillEmbeddings:
+    """Deterministic embeddings with the protocol method skills call."""
+
+    async def generate_embedding(self, text: str) -> list[float]:
+        from app.config.settings import settings as _settings
+
+        return [1.0] + [0.0] * (_settings.EMBEDDING_DIMENSIONS - 1)
+
+
+@pytest.fixture
+async def skill_store(sqlite_runtime_settings, monkeypatch):
+    from app.config.settings import settings
+    from app.events import EventBus
+    from app.models.user_models import UserCreate
+    from app.repositories.sqlite.skill_repository import SqliteSkillRepository
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+    from app.services.user_service import UserService
+
+    monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", False)
+    db = SqliteDatabaseAdapter()
+    await db.init_db()
+    repo = SqliteSkillRepository(db, embedding_adapter=_SkillEmbeddings())
+    user = await UserService(SqliteUserRepository(db)).get_or_create_user(
+        UserCreate(
+            external_id="skill-plugin-test",
+            name="Skill plugin",
+            email="sp@example.com",
+        ),
+    )
+    bus = EventBus()
+    try:
+        yield repo, user.id, bus
+    finally:
+        await bus.wait_for_pending()
+        await db.dispose()
+
+
+@pytest.fixture
+def task_plugin_runtime(sqlite_runtime_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr("app.bootstrap.check_first_run_models", lambda: None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module_name = "runtime_task_checks"
+    (tmp_path / f"{module_name}.py").write_text("""
+from app.models.write_plugin_models import PluginWarning, WriteDecision
+from app.protocols.write_plugin_protocol import TaskPlugin
+
+def _decide_text(text):
+    if text.startswith("blocked"):
+        return WriteDecision(outcome="reject", message="Blocked by policy.")
+    if text.startswith("warn"):
+        return WriteDecision(outcome="warn", message="Check the source.", code="source")
+    if text.startswith("error"):
+        raise RuntimeError("SECRET")
+    return WriteDecision(outcome="allow")
+
+async def decide(request):
+    # Prefix markers, so a delete marker never trips the create rules.
+    if request.operation == "delete":
+        title = request.previous.title if request.previous else ""
+        return _decide_text(title.removeprefix("delete-"))
+    proposed = request.proposed
+    return _decide_text(getattr(proposed, "title", "") or "")
+
+async def decide_criterion(request):
+    # Matched on the description: a criterion has no title or state of its own.
+    if request.operation == "criterion_delete":
+        return _decide_text(request.previous.description)
+    return _decide_text(getattr(request.proposed, "description", "") or "")
+
+async def decide_dependency(request):
+    return WriteDecision(outcome="warn", message="Check the edge.", code="edge")
+
+plugin = TaskPlugin(
+    before_save={
+        "create": decide, "update": decide, "transition": decide, "claim": decide,
+        "delete": decide,
+        "criterion_add": decide_criterion,
+        "criterion_update": decide_criterion,
+        "criterion_delete": decide_criterion,
+        "dependency_add": decide_dependency,
+        "dependency_remove": decide_dependency,
+    },
+)
+""")
+    from app.config.settings import settings
+
+    monkeypatch.setattr(settings, "PLANNING_ENABLED", True)
+    monkeypatch.setattr(settings, "TASK_WRITE_PLUGIN", f"{module_name}:plugin")
+    monkeypatch.setattr(settings, "TASK_WRITE_PLUGIN_MODE", "enforce")
+    yield module_name
+    import sys
+
+    sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
+async def task_store(sqlite_runtime_settings, monkeypatch):
+    from app.config.settings import settings
+    from app.events import EventBus
+    from app.models.project_models import ProjectCreate
+    from app.models.user_models import UserCreate
+    from app.repositories.sqlite.plan_repository import SqlitePlanRepository
+    from app.repositories.sqlite.project_repository import SqliteProjectRepository
+    from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
+    from app.repositories.sqlite.task_repository import SqliteTaskRepository
+    from app.repositories.sqlite.user_repository import SqliteUserRepository
+    from app.services.plan_service import PlanService
+    from app.services.project_service import ProjectService
+    from app.services.task_service import TaskService
+    from app.services.user_service import UserService
+
+    monkeypatch.setattr(settings, "ACTIVITY_TRACK_READS", False)
+    db = SqliteDatabaseAdapter()
+    await db.init_db()
+    artifacts: dict = {}
+    user = await UserService(SqliteUserRepository(db)).get_or_create_user(
+        UserCreate(external_id="task-plugin-test", name="Task plugin", email="tp@example.com"),
+    )
+    bus = EventBus()
+    plan_service = PlanService(
+        SqlitePlanRepository(db), event_bus=bus,
+    )
+    task_service = TaskService(
+        SqliteTaskRepository(db), plan_service=plan_service, event_bus=bus,
+    )
+    project = await ProjectService(SqliteProjectRepository(db)).create_project(
+        user.id, ProjectCreate(
+            name="Task plugin project", description="scoped",
+            project_type="development",
+        ),
+    )
+    artifacts.update(
+        plan_service=plan_service, task_service=task_service, project_id=project.id,
+    )
+    try:
+        yield artifacts, user.id, db
+    finally:
+        await bus.wait_for_pending()
+        await db.dispose()

@@ -67,6 +67,25 @@ class Settings(BaseSettings):
     ENTITY_RELATIONSHIP_PLUGIN_TIMEOUT_SECONDS: float = Field(
         default=5.0, gt=0, allow_inf_nan=False,
     )
+    DOCUMENT_WRITE_PLUGIN: str = ""
+    DOCUMENT_WRITE_PLUGIN_MODE: Literal["warn", "enforce"] = "enforce"
+    DOCUMENT_WRITE_PLUGIN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+
+    CODE_ARTIFACT_WRITE_PLUGIN: str = ""
+    CODE_ARTIFACT_WRITE_PLUGIN_MODE: Literal["warn", "enforce"] = "enforce"
+    CODE_ARTIFACT_WRITE_PLUGIN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+
+    FILE_WRITE_PLUGIN: str = ""
+    FILE_WRITE_PLUGIN_MODE: Literal["warn", "enforce"] = "enforce"
+    FILE_WRITE_PLUGIN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+
+    SKILL_WRITE_PLUGIN: str = ""
+    SKILL_WRITE_PLUGIN_MODE: Literal["warn", "enforce"] = "enforce"
+    SKILL_WRITE_PLUGIN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+
+    TASK_WRITE_PLUGIN: str = ""
+    TASK_WRITE_PLUGIN_MODE: Literal["warn", "enforce"] = "enforce"
+    TASK_WRITE_PLUGIN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, allow_inf_nan=False)
 
     # Database Configuration
     DATABASE: str = "SQLite"  # "Postgres" or "SQLite"
@@ -164,6 +183,8 @@ class Settings(BaseSettings):
     DOCUMENT_CONTENT_MAX_LENGTH: int = 100000    # ~100KB for large documents
     DOCUMENT_TAGS_MAX_COUNT: int = 10            # For categorization
 
+    SESSIONS_ENABLED: bool = False  # ACP session storage and recall
+
     # Files Feature Flag
     FILES_ENABLED: bool = False                  # Enable file storage tools and routes
 
@@ -207,6 +228,11 @@ class Settings(BaseSettings):
     SKILL_COMPATIBILITY_MAX_LENGTH: int = 500
     SKILL_ALLOWED_TOOLS_MAX_LENGTH: int = 2000
     SKILL_TAGS_MAX_COUNT: int = 10
+
+    # Write Capability Flag
+    # Gate REST writes and advertise the result on /.well-known. MCP and the CLI are
+    # deliberately exempt: they are the operator's own tooling, not a browser visitor.
+    REST_WRITES_ENABLED: bool = True
 
     # Provenance Defaults (auto-applied to all writes when set via MCP env config)
     ENCODING_AGENT: str = ""        # Software running the agent (e.g., "OpenCode")

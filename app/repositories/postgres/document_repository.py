@@ -11,10 +11,15 @@ from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
-from app.repositories.postgres.postgres_tables import DocumentsTable
+from app.repositories.postgres.postgres_tables import (
+    DocumentsTable,
+    MemoryTable,
+    memory_document_association,
+)
 from app.repositories.postgres.project_reference import ensure_project_owned
 from app.repositories.postgres.resource_rows import build_document_row
 
@@ -219,6 +224,31 @@ class PostgresDocumentRepository:
             result = await session.execute(stmt)
             return [DocumentSummary.model_validate(row) for row in result.mappings().all()], total or 0
 
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """Return id and title for the caller-owned documents among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        if not document_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(DocumentsTable.id, DocumentsTable.title).where(
+                    DocumentsTable.user_id == user_id,
+                    DocumentsTable.id.in_(document_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            DocumentTitleEntry(id=document_id, title=by_id[document_id])
+            for document_id in document_ids
+            if document_id in by_id
+        ]
+
     async def update_document(
         self,
         user_id: UUID,
@@ -324,6 +354,67 @@ class PostgresDocumentRepository:
         except Exception as e:
             logger.error(
                 f"Failed to delete document {document_id}",
+                exc_info=True,
+                extra={
+                    "user_id": str(user_id),
+                    "document_id": document_id,
+                    "error": str(e),
+                },
+            )
+            raise
+
+    async def get_document_memories(
+        self,
+        user_id: UUID,
+        document_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific document
+
+        Args:
+            user_id: User ID for ownership verification
+            document_id: Document ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples ordered by memory_id
+
+        Raises:
+            NotFoundError: If document not found or not owned by user
+        """
+        try:
+            async with self.db_adapter.session(user_id) as session:
+                # First verify the document exists and is owned by user
+                document_stmt = select(DocumentsTable.id).where(
+                    DocumentsTable.id == document_id,
+                    DocumentsTable.user_id == user_id,
+                )
+                document_result = await session.execute(document_stmt)
+                if document_result.scalar_one_or_none() is None:
+                    raise NotFoundError(f"Document {document_id} not found")
+
+                # Query the association table for memory id/title pairs
+                stmt = select(
+                    memory_document_association.c.memory_id,
+                    MemoryTable.title,
+                ).select_from(
+                    memory_document_association,
+                ).join(
+                    MemoryTable,
+                    MemoryTable.id == memory_document_association.c.memory_id,
+                ).where(
+                    memory_document_association.c.document_id == document_id,
+                    MemoryTable.user_id == user_id,
+                ).order_by(
+                    memory_document_association.c.memory_id,
+                )
+
+                result = await session.execute(stmt)
+                return [(row.memory_id, row.title) for row in result]
+
+        except NotFoundError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed to get document memories",
                 exc_info=True,
                 extra={
                     "user_id": str(user_id),

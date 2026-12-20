@@ -670,7 +670,8 @@ Store a reusable code snippet.
 - `version` (optional): Version string
 
 **Returns:**
-- Created artifact with `code_artifact_id`
+- Flat artifact object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -751,7 +752,8 @@ Update code artifact (PATCH semantics).
 - `title`, `content`, `language`, `description`, `tags`, `framework`, `version` (all optional)
 
 **Returns:**
-- Updated artifact object
+- Flat artifact object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -773,7 +775,8 @@ Delete code artifact (cascades memory associations).
 - `code_artifact_id` (required): Artifact ID
 
 **Returns:**
-- Confirmation of deletion
+- Dict with `success`, `deleted_id`, and `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -805,7 +808,8 @@ Create a document for long-form content.
 - `project_id` (optional): Link to project
 
 **Returns:**
-- Created document with `document_id`
+- Flat document object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -903,6 +907,26 @@ Retrieve complete document by ID.
 doc = execute_forgetful_tool("get_document", {"document_id": 89})
 ```
 
+### `get_document_memories`
+
+Get every memory directly linked to a document.
+
+**Parameters:**
+- `document_id` (required): Document ID
+
+**Returns:**
+- `memory_ids`: Linked memory IDs, ordered by ID
+- `count`: Number of linked memories
+- `memories`: `{id, title}` objects in the same order as `memory_ids`
+- The full set is always returned (no pagination). An existing document with no links returns
+  empty lists; a missing or inaccessible document raises a not found error.
+
+**Example:**
+```python
+execute_forgetful_tool("get_document_memories", {"document_id": 89})
+# Returns: {"memory_ids": [4, 9], "count": 2, "memories": [{"id": 4, "title": "Migration checklist"}, {"id": 9, "title": "Incident review"}]}
+```
+
 ### `update_document`
 
 Update document (PATCH semantics).
@@ -912,7 +936,8 @@ Update document (PATCH semantics).
 - `title`, `content`, `document_type`, `description`, `tags` (all optional)
 
 **Returns:**
-- Updated document object
+- Flat document object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -933,11 +958,38 @@ Delete document (cascades memory associations).
 - `document_id` (required): Document ID
 
 **Returns:**
-- Confirmation of deletion
+- Dict with `success`, `deleted_id`, and `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
 execute_forgetful_tool("delete_document", {"document_id": 89})
+```
+
+---
+
+## File Tools
+
+Store binary content (images, PDFs, fonts, etc.) behind `FILES_ENABLED`.
+
+### `get_file_memories`
+
+Get every memory directly linked to a file.
+
+**Parameters:**
+- `file_id` (required): File ID
+
+**Returns:**
+- `memory_ids`: Linked memory IDs, ordered by ID
+- `count`: Number of linked memories
+- `memories`: `{id, title}` objects in the same order as `memory_ids`
+- The full set is always returned (no pagination). An existing file with no links returns
+  empty lists; a missing or inaccessible file raises a not found error.
+
+**Example:**
+```python
+execute_forgetful_tool("get_file_memories", {"file_id": 12})
+# Returns: {"memory_ids": [4], "count": 1, "memories": [{"id": 4, "title": "Migration checklist"}]}
 ```
 
 ---
@@ -963,7 +1015,8 @@ Create a skill for storing procedural knowledge.
 - `project_id` (optional): Link to project
 
 **Returns:**
-- Complete Skill with generated ID and timestamps
+- Flat skill object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1023,7 +1076,8 @@ Update skill (PATCH semantics).
 - `name`, `description`, `content`, `license`, `compatibility`, `allowed_tools`, `metadata`, `tags`, `importance`, `project_id` (all optional)
 
 **Returns:**
-- Updated skill object
+- Flat skill object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -1045,7 +1099,8 @@ Delete skill (cascades memory and artifact associations).
 - `skill_id` (required): Skill ID
 
 **Returns:**
-- Confirmation of deletion
+- Dict with `success` and `plugin_warnings` only when nonempty. Before-save errors:
+  `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1088,7 +1143,8 @@ Write the referenced values directly instead. Quoted strings such as `"*person"`
 asterisks in the body remain valid.
 
 **Returns:**
-- Created Skill with generated ID
+- Created Skill from parsed markdown. Import delegates to create_skill, so
+  plugin_warnings appear here too, along with the same before-save errors.
 
 **Example:**
 ```python
@@ -1139,7 +1195,7 @@ Link a skill to a memory (bidirectional association).
 - `memory_id` (required): Memory ID
 
 **Returns:**
-- Confirmation dict
+- Confirmation dict. Does not invoke the Skill Plugin.
 
 **Example:**
 ```python
@@ -1158,7 +1214,7 @@ Remove association between a skill and a memory.
 - `memory_id` (required): Memory ID
 
 **Returns:**
-- Confirmation dict
+- Confirmation dict. Does not invoke the Skill Plugin.
 
 **Example:**
 ```python
@@ -1176,9 +1232,11 @@ Create a skill and its package resources in one transaction.
 
 **Parameters:** `bundle` (required version 1 JSON package), `project_id` (optional,
 for every created record), `importance` (optional, default 7).
-**Returns:** `skill` and native `members` with path, kind and destination resource ID.
-Document, code-artifact and file entries require their ordinary create permissions
-through MCP/CLI; binary entries also require `FILES_ENABLED`.
+**Returns:** `skill` and native `members` with path, kind and destination resource ID,
+plus `plugin_warnings` only when nonempty. Before-save errors: `WRITE_PLUGIN_REJECTED`
+or `WRITE_PLUGIN_UNAVAILABLE`. The skill row runs the `create` plugin once; member
+resources do not run their own plugins. Document, code-artifact and file entries require
+their ordinary create permissions through MCP/CLI; binary entries also require `FILES_ENABLED`.
 
 ### `export_skill_bundle`
 
@@ -1687,6 +1745,26 @@ execute_forgetful_tool(
 )
 ```
 
+### `delete_plan`
+
+Permanently delete a plan. The database also deletes all of its tasks, their criteria and their
+dependency edges. No task delete hooks run for those tasks. To keep a record, set the plan
+`status` to `archived` with `update_plan` instead.
+
+**Parameters:**
+- `plan_id` (required): Plan ID
+
+**Returns:**
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Plan Plugin is
+  configured. `{"success": false}` when the plan does not exist or is not visible to the caller.
+  A before-save rejection raises `PLAN_PLUGIN_REJECTED`; an unavailable handler raises
+  `PLAN_PLUGIN_UNAVAILABLE`.
+
+**Example:**
+```python
+execute_forgetful_tool("delete_plan", {"plan_id": 5})
+```
+
 ### `get_plan`
 
 Retrieve complete plan details by ID.
@@ -1812,7 +1890,8 @@ Create a task within a plan.
 - `dependency_ids` (optional): List of task IDs this task depends on
 
 **Returns:**
-- Created task with `task_id`
+- Flat task object after create, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` (correct the stated issue) or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1846,7 +1925,8 @@ Update task metadata (not state - use `transition_task` for state changes).
 - `priority` (optional): Updated priority
 
 **Returns:**
-- Updated task object
+- Flat task object after update, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`. No-op updates skip the plugin.
 
 **Example:**
 ```python
@@ -1858,6 +1938,29 @@ execute_forgetful_tool(
         "description": "Create /auth/token endpoint - now critical path for launch"
     }
 )
+```
+
+### `delete_task`
+
+Permanently delete a task. The database also deletes its criteria and its dependency edges in
+both directions, so tasks that depended on it become unblocked. If the remaining tasks are all
+done or cancelled, with at least one done, the parent plan can complete automatically. To keep
+a record, transition the task to `cancelled` with `transition_task` instead.
+
+**Parameters:**
+- `task_id` (required): Task ID
+
+**Returns:**
+- `{"success": true}`, with `plugin_warnings` only when nonempty. Warnings come from a Task
+  Plugin, or from a Plan Plugin as `plan_auto_completion_rejected` /
+  `plan_auto_completion_unavailable` when the delete lets the parent plan complete.
+  `{"success": false}` when the task does not exist or is not visible to the caller.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
+
+**Example:**
+```python
+execute_forgetful_tool("delete_task", {"task_id": 25})
 ```
 
 ### `get_task`
@@ -1890,7 +1993,10 @@ Query tasks within a plan with optional filtering.
 - `assigned_agent` (optional): Filter by assigned agent
 
 **Returns:**
-- List of matching tasks
+- Dictionary with `tasks` (list of task summaries including `id`, `title`, `plan_id`, `state`,
+  `priority`, `assigned_agent`, `version`, `criteria_met`, `criteria_total`, `blocked`,
+  `dependency_ids`, `created_at`, `updated_at`) and `total_count`
+- `dependency_ids` is sorted by ascending task ID. It is the same list that `get_task` returns.
 
 **Example:**
 ```python
@@ -1916,7 +2022,8 @@ Claim a task for an agent. Uses optimistic locking to prevent concurrent claims.
 - `version` (required): Current task version (for optimistic locking)
 
 **Returns:**
-- Updated task object with new version
+- Flat task object with the agent assigned, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1944,7 +2051,8 @@ Transition a task to a new state. Uses optimistic locking to prevent conflicting
 - `version` (required): Current task version (for optimistic locking)
 
 **Returns:**
-- Updated task object with new state and version
+- Flat updated task with new state, with `plugin_warnings` only when nonempty. Before-save
+  errors: `WRITE_PLUGIN_REJECTED` or `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -1980,7 +2088,9 @@ Add an acceptance criterion to a task.
 - `description` (required): Criterion description
 
 **Returns:**
-- Created criterion with `criterion_id`
+- Flat criterion object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2003,7 +2113,9 @@ Mark an acceptance criterion as met or unmet.
 - `met` (required): Whether the criterion is met (`true`/`false`)
 
 **Returns:**
-- Updated criterion object
+- Updated criterion object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2022,7 +2134,9 @@ Delete an acceptance criterion from a task.
 - `criterion_id` (required): Criterion ID
 
 **Returns:**
-- Confirmation of deletion
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Task Plugin is configured.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2038,7 +2152,9 @@ Add a dependency between tasks. The dependent task cannot proceed until the depe
 - `depends_on_task_id` (required): Task that must be completed first
 
 **Returns:**
-- Confirmation of dependency creation
+- Flat dependency object, with `plugin_warnings` only when nonempty when a Task Plugin is
+  configured. A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler
+  raises `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2061,7 +2177,9 @@ Remove a dependency between tasks.
 - `depends_on_task_id` (required): Task to remove as dependency
 
 **Returns:**
-- Confirmation of dependency removal
+- `{"success": true}`, with `plugin_warnings` only when nonempty when a Task Plugin is configured.
+  A before-save rejection raises `WRITE_PLUGIN_REJECTED`; an unavailable handler raises
+  `WRITE_PLUGIN_UNAVAILABLE`.
 
 **Example:**
 ```python
@@ -2518,5 +2636,6 @@ A successful task transition may include `plan_auto_completion_rejected` or
 complete its parent plan. Do not repeat the task mutation merely to retry parent
 policy. Unrelated errors and request cancellation can still occur after commit;
 read current state first. `automatic` is administrator context only, never a tool
-argument. No `delete_plan` or `delete_task` MCP tool is introduced; those remain
-REST operations. See [Plan Plugin configuration](configuration.md#plan-plugin).
+argument. `delete_plan` follows the same flat warning and `PLAN_PLUGIN_*` error
+contracts; a successful `delete_task` can carry the same automatic-completion
+warnings. See [Plan Plugin configuration](configuration.md#plan-plugin).

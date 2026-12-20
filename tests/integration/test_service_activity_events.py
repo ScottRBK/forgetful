@@ -171,7 +171,7 @@ async def test_document_create_emits_event(test_document_service_with_event_bus)
         document_type="text",
         tags=["test"],
     )
-    doc = await service.create_document(user_id, doc_data)
+    doc = (await service.create_document(user_id, doc_data)).document
 
     assert len(event_bus.collected_events) == 1
     event = event_bus.collected_events[0]
@@ -194,7 +194,7 @@ async def test_document_delete_emits_event(test_document_service_with_event_bus)
         document_type="text",
         tags=["test"],
     )
-    doc = await service.create_document(user_id, doc_data)
+    doc = (await service.create_document(user_id, doc_data)).document
     event_bus.collected_events.clear()
 
     # Delete
@@ -224,7 +224,7 @@ async def test_code_artifact_create_emits_event(test_code_artifact_service_with_
         language="python",
         tags=["test"],
     )
-    artifact = await service.create_code_artifact(user_id, artifact_data)
+    artifact = (await service.create_code_artifact(user_id, artifact_data)).artifact
 
     assert len(event_bus.collected_events) == 1
     event = event_bus.collected_events[0]
@@ -247,7 +247,7 @@ async def test_code_artifact_delete_emits_event(test_code_artifact_service_with_
         language="python",
         tags=["test"],
     )
-    artifact = await service.create_code_artifact(user_id, artifact_data)
+    artifact = (await service.create_code_artifact(user_id, artifact_data)).artifact
     event_bus.collected_events.clear()
 
     # Delete

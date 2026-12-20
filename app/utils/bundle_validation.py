@@ -3,12 +3,11 @@ from functools import wraps
 
 from pydantic import ValidationError
 
+from app.utils.validation_errors import validation_message
+
 
 def bundle_validation_message(error: ValidationError) -> str:
-    return "; ".join(
-        f"{'.'.join(str(part) for part in item['loc']) or 'bundle'}: {item['msg']}"
-        for item in error.errors(include_input=False, include_url=False, include_context=False)
-    )
+    return validation_message(error, root="bundle")
 
 
 def safe_bundle_validation(function):

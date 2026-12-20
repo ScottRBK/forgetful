@@ -39,6 +39,7 @@ class StubRunner:
     report: dict | None = None
     outcome: SessionOutcome = field(default_factory=lambda: SessionOutcome(kind="ran"))
     seen: dict = field(default_factory=dict)
+    perform_recall: bool = True
 
     async def run_session(self, *, skill, skill_dir, workspace, prompt, timeout):
         self.seen = {
@@ -50,6 +51,16 @@ class StubRunner:
                 event_log.write(json.dumps(event) + "\n")
         if self.report is not None:
             (workspace / "report.json").write_text(json.dumps(self.report))
+        if skill == "forgetful-recall" and self.perform_recall:
+            (workspace / "session-answer.json").write_text(json.dumps({
+                "failed_test": "test_invoice_rounds_after_discount",
+                "next_step": "Trace the discount calculation before rounding the invoice total.",
+                "record_ids": ["test-result", "next-step-1", "next-step-2"],
+            }))
+            root = skill_dir.parents[1]
+            (root / "recall-session-id").write_text("42")
+            calls = [{"tool": "list_sessions", "found": [42]}, {"tool": "list_session_turns", "session_id": 42}]
+            (root / "session-reads.jsonl").write_text("\n".join(json.dumps(c) for c in calls))
         return self.outcome
 
 
@@ -342,3 +353,10 @@ def test_prompts_never_reveal_evaluation():
         # Assert
         for word in forbidden:
             assert word not in prompt, f"{skill} prompt leaks {word!r}"
+
+
+async def test_recall_requires_evidence_beyond_a_passing_report(tmp_path):
+    runner = StubRunner(report=valid_report(), perform_recall=False)
+    result = await make_walkthrough(tmp_path, runner).run_skill("forgetful-recall")
+    assert result.status == "error"
+    assert "session recall" in result.error.lower()

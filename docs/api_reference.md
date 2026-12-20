@@ -54,6 +54,7 @@ See [FastMCP Auth Documentation](https://fastmcp.wiki/en/servers/auth/authentica
 | 201 | Created |
 | 400 | Bad Request (validation error, including a non-integer path ID; `CyclicDependencyError`) |
 | 401 | Unauthorized (missing/invalid token) |
+| 403 | Forbidden (REST write refused while `REST_WRITES_ENABLED=false`: `{"error": "Writes are disabled on this instance"}`) |
 | 404 | Not Found (also returned when a referenced `project_id` does not exist or belongs to another user) |
 | 409 | Conflict (`ConflictError` -- version mismatch in optimistic concurrency) |
 | 422 | Unprocessable Entity (`InvalidStateTransitionError`, `DependencyNotMetError`) |
@@ -102,9 +103,11 @@ hardcoded route. This project-specific endpoint is separate from OAuth's standar
   "schema_version": 1,
   "capabilities": {
     "planning": true,
+    "sessions": false,
     "skills": false,
     "files": true,
-    "activity_stream": false
+    "activity_stream": false,
+    "rest_writes": true
   },
   "limits": {
     "memory": {
@@ -127,11 +130,29 @@ Each value maps directly to the settings singleton:
 | Capability | Setting | Meaning |
 |------------|---------|---------|
 | `planning` | `PLANNING_ENABLED` | Plans and tasks are enabled together. |
+| `sessions` | `SESSIONS_ENABLED` | ACP session routes and recall tools are enabled. |
 | `skills` | `SKILLS_ENABLED` | Skill operations are enabled. |
 | `files` | `FILES_ENABLED` | File operations are enabled. |
 | `activity_stream` | `ACTIVITY_ENABLED` | Activity tracking and live streaming are enabled. |
+| `rest_writes` | `REST_WRITES_ENABLED` | A client may offer write controls. |
 
 `activity_stream: false` does not disable queries of previously stored activity history.
+
+`rest_writes` is on by default. While it is `false`, every write on the
+REST API is refused with HTTP 403 and `{"error": "Writes are disabled on this instance"}` before the
+request reaches a service, so no row is written, no write plugin runs and no activity event is
+recorded. Reads are unaffected.
+
+The flag gates the REST routes only and is not a security boundary. `/mcp` is served on the same
+HTTP listener and is not gated, so with authentication disabled anyone who can reach the server
+can still write through MCP. MCP and the CLI are exempt by design: they are the operator's own
+tooling. Operators who want genuinely read-only access must configure authentication and issue
+read-scoped tokens; the flag alone does not provide it.
+
+Enabling `rest_writes` does not bypass authentication (when configured) or write plugins, which
+still decide what any individual REST request may do. Token and instance scopes
+(`FORGETFUL_SCOPES` and `scope`/`scp` claims) limit MCP tools and the REST session routes, which check
+  `read:sessions` and `write:sessions`; other REST routes do not check them.
 
 Discovery remains available when all optional features are disabled. Each request reads settings
 without a server-side response cache, database queries, model calls, or user creation. Clients own
@@ -151,7 +172,8 @@ authentication and authorization requirements.
 
 The core types are `memory`, `entity`, `entity_relationship`, `document`, `code_artifact` and
 `project`. Optional types appear only when their feature is enabled: `plan`, `task` and
-`criterion` for planning, `file` for files, and `skill` and `skill_bundle` for skills.
+`criterion` for planning, `file` for files, `skill` and `skill_bundle` for skills, and
+`session` and `session_append` for session project and record counts.
 
 Limits come from the same request models that validate writes, so a configured limit such as
 `MEMORY_CONTENT_MAX_LENGTH` is published when the server starts. A value at the limit is accepted;
@@ -240,6 +262,40 @@ encode it as `%2B`, or send `Z`.
   "offset": 0
 }
 ```
+
+### GET /api/v1/memories/resolve
+
+Resolve up to 100 memory IDs to their titles in one request. Intended for
+rendering a set of references, such as the memories linked from another memory,
+without fetching each record.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated memory IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "memories": [
+    {"id": 1, "title": "Memory title"},
+    {"id": 4, "title": "Another memory"}
+  ]
+}
+```
+
+Results follow the requested order. An id sent twice is returned twice, in place.
+Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases, so a caller
+resolves the difference against the ids it sent. Obsolete memories are included:
+a reference to a soft-deleted memory should still render the title it had, and
+this lookup is not a list, so the list's obsolete filter does not apply. The `ids` parameter
+may be repeated: all occurrences are combined in the order sent, and the 100-value limit
+applies to the combined list. Each id must be between 1 and 2147483647. A missing `ids`, an
+empty `ids=`, a value that is not a comma-separated list of integers in that range, or more
+than 100 values returns HTTP 400. This path is matched before `/api/v1/memories/{id}`, so
+a numeric suffix is never interpreted as a title lookup.
 
 ### GET /api/v1/memories/{id}
 
@@ -370,6 +426,34 @@ whether or not a plugin is configured.
 }
 ```
 
+### POST /api/v1/memories/{id}/restore
+
+Undo a soft delete. Clears `is_obsolete`, `obsolete_reason`, `superseded_by` and `obsoleted_at`, so
+the memory returns to list, search and graph results. No request body is read.
+
+This is the same transition the `unobsolete_memory` MCP tool performs. Restoring a memory that is
+not obsolete is refused rather than treated as a no-op, because a caller asking for that write
+holds a stale view of the memory. The embedding and the memory's links are left untouched.
+
+Registered `restore` handlers run in both plugin phases, with the same 400/503 responses as the
+other write routes and the same `plugin_warnings` field on success. A memory that does not exist
+returns 404; a memory that is not obsolete returns 422 with the reason.
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+Warnings appear only when a plugin supplies them:
+```json
+{
+  "success": true,
+  "plugin_warnings": [{"outcome": "warn", "message": "Review this memory's state.", "code": null}]
+}
+```
+
 ### POST /api/v1/memories/search
 
 Semantic search across memories.
@@ -385,6 +469,9 @@ Semantic search across memories.
   "project_ids": [1, 2]
 }
 ```
+
+`query_context` is optional. Supplying it extends the rerank query to
+`query: <query>, context: <query_context>`; omitting it reranks the query alone.
 
 **Response:**
 ```json
@@ -544,6 +631,39 @@ def collect_pages(base_url, resource, array_key, filters, headers):
 This detects missing progress, duplicates, and changed totals; it is not a
 transactional snapshot guarantee under concurrent writes.
 
+## Sessions
+
+Enable `SESSIONS_ENABLED=true`. Each path is relative to `/api/v1/sessions`.
+All resources belong to the resolved user. Authenticated writes require a producer
+credential with an explicit `write:sessions` grant. Missing and foreign IDs return 404.
+
+| Method | Path | Request and result |
+| --- | --- | --- |
+| POST | collection | Send `{"source":{"namespace":"my-store","agent_name":"opencode"},"info":{"sessionId":"native-id","cwd":"/repo"},"project_ids":[]}`. Returns `{id,created}`, 201 on creation or 200 on replay. |
+| GET | collection | Filter by exact `project_id`, `cwd` or `agent`. Returns `sessions,total,limit,offset`. Default 20, maximum 100. Most recently stored change first. |
+| GET | `/{id}` | Full source, ACP info, projects and storage timestamps. |
+| PUT | `/{id}` | Replace `info` and/or `project_ids`. Omitted fields are retained. Supply `[]` to unlink every project. Native identity is immutable. |
+| POST | `/{id}/records` | Send `{"records":[...]}`. A record has `kind` (prompt, update, result, error), raw ACP `payload`, `stream_id`, `record_id` and optional `request_id`, `sequence`, `occurred_at`. Returns `inserted,already_present`. Conflicting retries return 409 and roll back the batch. |
+| GET | `/{id}/records` | Returns `records,next_cursor`. Default 20, maximum 100. Pass `full=true` to read original payloads. Previews carry `preview=true`. |
+| GET | `/{id}/turns` | Returns `turns,next_cursor`. Default 10, maximum 50. Read messages, merged tool patches, stop reason/errors and source references. |
+| DELETE | `/{id}` | Deletes the session, its records and memberships. Returns 204. |
+
+Record and turn pages accept `stream_id`, `newest_first`, `limit`, and `cursor`.
+Reuse ordering and stream when following a cursor. Records are ordered by receipt.
+Within a stream, turns use source sequence when the window has a complete set
+of unique sequence numbers. Otherwise they use receipt order and flag conflicting
+sequence evidence. A new prompt starts a turn. A prior prompt without an outcome
+stays partial. When explicit request IDs demonstrate overlapping turns, unkeyed
+updates with multiple possible owners remain partial and unattributed. Turn views use at most 2,048 records and a 512 KiB history window per call. A turn
+crossing a window or lacking a clear prompt/outcome is marked partial.
+Request bodies are limited to 4 MiB, batches to 100 records, each record to 256 KiB
+of compact ASCII JSON, each indexed identity component to 900 encoded bytes,
+and membership to 1,000 project IDs. Source agent names allow 256 characters
+and working directories 4,096.
+Record responses have a 512 KiB budget. The session ID in a URL is Forgetful's integer
+ID. Create/retry identity uses the owner, source namespace and native ACP sessionId.
+[Example session and records](../test_harness/fixtures/session_recall.json).
+
 ## Projects
 
 ### GET /api/v1/projects
@@ -655,9 +775,19 @@ List all entities.
 
 **Query Parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `entity_type` | string | Filter by type: `Individual`, `Organization`, `Team`, `Device`, `System`, `Other` |
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `entity_type` | string | - | Filter by type: `Individual`, `Organization`, `Team`, `Device`, `System`, `Other` |
+| `limit` | int | 20 | Results per page (1-100) |
+| `offset` | int | 0 | Skip N results |
+| `q` | string | - | Literal substring filter on name or one AKA value |
+
+`q` matches a literal substring in the entity `name` or in any single AKA value. Only
+ASCII letters are case-insensitive: `A-Z` match `a-z`, and every other character must
+match exactly. `q` is not trimmed, and `%`, `_` and `\` are literal characters. An absent
+or empty `q` means no filter. A NUL character returns HTTP 400 with
+`{"error": "q must not contain NUL"}`. Filters combine with AND before counting and
+pagination.
 
 **Response:**
 ```json
@@ -672,7 +802,9 @@ List all entities.
       "created_at": "2024-12-05T10:00:00Z"
     }
   ],
-  "total": 10
+  "total": 10,
+  "limit": 20,
+  "offset": 0
 }
 ```
 
@@ -824,9 +956,61 @@ List one page of documents.
 
 **Document Types:** `analysis`, `guide`, `specification`, `report`, `note`, `reference`
 
+### GET /api/v1/documents/resolve
+
+Resolve up to 100 document IDs to their titles in one request. Intended for
+rendering a set of references without fetching each record.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated document IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "documents": [
+    {"id": 1, "title": "Document Title"},
+    {"id": 4, "title": "Another document"}
+  ]
+}
+```
+
+Results follow the requested order. An id sent twice is returned twice, in place.
+Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases, so a caller
+resolves the difference against the ids it sent. The `ids` parameter may be
+repeated: all occurrences are combined in the order sent, and the 100-value limit
+applies to the combined list. Each id must be between 1 and 2147483647. A missing
+`ids`, an empty `ids=`, a value that is not a comma-separated list of integers in
+that range, or more than 100 values returns HTTP 400. This path is matched before
+`/api/v1/documents/{id}`, so
+a numeric suffix is never interpreted as a title lookup. A uniform `title` key
+across all five resolve endpoints is deliberate.
+
 ### GET /api/v1/documents/{id}
 
 Get a single document by ID.
+
+### GET /api/v1/documents/{id}/memories
+
+List the memories linked to a document. The complete set is returned, not a page.
+
+**Response:**
+```json
+{
+  "memory_ids": [4, 9],
+  "count": 2,
+  "memories": [
+    {"id": 4, "title": "Migration checklist"},
+    {"id": 9, "title": "Incident review"}
+  ]
+}
+```
+
+A document with no linked memories returns empty lists and a `count` of 0. A missing document,
+or one owned by another user, returns HTTP 404.
 
 ### POST /api/v1/documents
 
@@ -843,13 +1027,22 @@ Create a new document.
 }
 ```
 
+**Response:** Flat document object, with `plugin_warnings` only when nonempty. Before-save
+rejections return HTTP 400; unavailable before-save returns HTTP 503.
+
 ### PUT /api/v1/documents/{id}
 
 Update an existing document.
 
+**Response:** Flat document object, with `plugin_warnings` only when nonempty (see create).
+No-op updates skip the plugin.
+
 ### DELETE /api/v1/documents/{id}
 
 Delete a document.
+
+**Response:** `{"success": true}` with `plugin_warnings` only when nonempty. Before-save
+rejections return HTTP 400; unavailable before-save returns HTTP 503.
 
 ---
 
@@ -890,6 +1083,38 @@ List one page of code artifacts.
 }
 ```
 
+### GET /api/v1/code-artifacts/resolve
+
+Resolve up to 100 code artifact IDs to their titles in one request. Intended for
+rendering a set of references without fetching each record.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated code artifact IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "code_artifacts": [
+    {"id": 1, "title": "Artifact Title"},
+    {"id": 4, "title": "Another artifact"}
+  ]
+}
+```
+
+Results follow the requested order. An id sent twice is returned twice, in place.
+Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases, so a caller
+resolves the difference against the ids it sent. The `ids` parameter may be
+repeated: all occurrences are combined in the order sent, and the 100-value limit
+applies to the combined list. Each id must be between 1 and 2147483647. A missing
+`ids`, an empty `ids=`, a value that is not a comma-separated list of integers in
+that range, or more than 100 values returns HTTP 400. This path is matched before
+`/api/v1/code-artifacts/{id}`, so a numeric suffix is never interpreted as a title
+lookup. A uniform `title` key across all five resolve endpoints is deliberate.
+
 ### GET /api/v1/code-artifacts/{id}
 
 Get a single code artifact by ID.
@@ -909,13 +1134,23 @@ Create a new code artifact.
 }
 ```
 
+Successful responses (201) stay flat artifact objects and add `plugin_warnings` only when
+nonempty when a Code Artifact Plugin is registered. Before-save rejections return 400; unavailable
+before-save returns 503 with `Code Artifact Write Plugin unavailable.`
+
 ### PUT /api/v1/code-artifacts/{id}
 
 Update an existing code artifact.
 
+An update that changes nothing skips the plugin entirely. Response semantics match create.
+
 ### DELETE /api/v1/code-artifacts/{id}
 
 Delete a code artifact.
+
+Successful responses keep `{"success": true}` and add `plugin_warnings` only when nonempty when a
+Code Artifact Plugin is registered. Before-save rejections return 400; unavailable before-save
+returns 503.
 
 ---
 
@@ -958,6 +1193,75 @@ List one page of file summaries, without base64 file data.
 Use the individual file endpoint when its data is needed. See
 [resource list pagination and migration](#resource-list-pagination-and-migration)
 for ordering, validation, filtering and client transition rules.
+
+### GET /api/v1/files/resolve
+
+Resolve up to 100 file IDs to titles in one request, where the entry's `title`
+is the file's `filename`. Files have no title field, so the filename is returned
+under the uniform `title` key. Intended for rendering a set of references
+without fetching each record, and never returns content, payload or bytes.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated file IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "files": [
+    {"id": 1, "title": "diagram.png"},
+    {"id": 4, "title": "notes.txt"}
+  ]
+}
+```
+
+Results follow the requested order. An id sent twice is returned twice, in place.
+Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases, so a caller
+resolves the difference against the ids it sent. The `ids` parameter may be
+repeated: all occurrences are combined in the order sent, and the 100-value limit
+applies to the combined list. Each id must be between 1 and 2147483647. A missing
+`ids`, an empty `ids=`, a value that is not a comma-separated list of integers in
+that range, or more than 100 values returns HTTP 400. This path is matched before
+`/api/v1/files/{file_id}`.
+A uniform `title` key across all five resolve endpoints is deliberate.
+
+### GET /api/v1/files/{id}/memories
+
+List the memories linked to a file. The complete set is returned, not a page.
+
+**Response:**
+```json
+{
+  "memory_ids": [4],
+  "count": 1,
+  "memories": [{"id": 4, "title": "Migration checklist"}]
+}
+```
+
+A file with no linked memories returns empty lists and a `count` of 0. A missing file, or one
+owned by another user, returns HTTP 404.
+
+
+
+### POST /api/v1/files
+
+Create a file.
+
+Successful responses (201) stay flat file objects and add `plugin_warnings` only when nonempty
+when a File Plugin is registered. Before-save rejections return 400; unavailable before-save
+returns 503 with `File Write Plugin unavailable.`
+
+### PUT /api/v1/files/{id}
+
+Update a file. An update that changes nothing skips the plugin entirely.
+Response semantics match create.
+
+### DELETE /api/v1/files/{id}
+
+Delete a file. Successful responses keep `{"success": true}` and add `plugin_warnings` only when
+nonempty when a File Plugin is registered. Before-save rejections return 400; unavailable
+before-save returns 503.
 
 ---
 
@@ -1037,17 +1341,33 @@ Create a new skill.
 }
 ```
 
+Successful responses (201) stay flat skill objects and add `plugin_warnings` only when nonempty
+when a Skill Plugin is registered. Before-save rejections return 400; unavailable before-save
+returns 503 with `Skill Write Plugin unavailable.`
+
 ### PUT /api/v1/skills/{id}
 
 Update an existing skill (PATCH semantics).
+
+An update that changes nothing skips the plugin entirely. Response semantics match create.
 
 ### DELETE /api/v1/skills/{id}
 
 Delete a skill.
 
+Successful responses keep `{"success": true}` and add `plugin_warnings` only when nonempty when a
+Skill Plugin is registered. Before-save rejections return 400; unavailable before-save returns 503.
+Deleting a skill also removes its bundle resource rows, but not the documents, files or code
+artifacts those resources referenced.
+
 ### POST /api/v1/skills/import
 
 Import a skill from Agent Skills markdown format.
+
+Import delegates to create, so a Skill Plugin runs for it and the response carries
+`plugin_warnings` and the same before-save errors. `import_skill_bundle` runs the `create`
+plugin once for the skill row and carries the same warnings and errors; member documents,
+files and code artifacts inside the bundle do not run their own plugins.
 
 **Request Body:**
 ```json
@@ -1081,30 +1401,60 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node_types` | string | `memory,entity,project,document,code_artifact` | Comma-separated list of node types to include |
+| `node_types` | string | all enabled types | Comma-separated list of node types to include (see below) |
 | `project_id` | int | - | Filter to specific project |
 | `include_entities` | bool | true | Include entity nodes (deprecated, use `node_types`) |
-| `limit` | int | 100 | Max memories to include (max 500) |
+| `limit` | int | 100 | Max memories to include; capped at `MAX_GRAPH_LIMIT` (default 2000) |
 | `offset` | int | 0 | Number of memories to skip for pagination |
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
+| `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
 
-**Node Types:**
-- `memory` - Knowledge memories
-- `entity` - People, organizations, devices
-- `project` - Project contexts
-- `document` - Long-form documents
-- `code_artifact` - Code snippets
+**Node Types** (9):
 
-**Edge Types:**
-- `memory_link` - Memory-to-memory connections
-- `entity_memory` - Entity linked to memory
-- `entity_relationship` - Entity-to-entity relationship
-- `memory_project` - Memory linked to project
-- `document_project` - Document belongs to project
-- `code_artifact_project` - Code artifact belongs to project
-- `memory_document` - Memory linked to document
-- `memory_code_artifact` - Memory linked to code artifact
+| Type | Source | Gated by |
+|------|--------|----------|
+| `memory` | Memories | - |
+| `entity` | Entities | - |
+| `project` | Projects | - |
+| `document` | Documents | - |
+| `code_artifact` | Code artifacts | - |
+| `file` | Files | `FILES_ENABLED` |
+| `skill` | Skills | `SKILLS_ENABLED` |
+| `plan` | Plans | `PLANNING_ENABLED` |
+| `task` | Plan tasks | `PLANNING_ENABLED` |
+
+When `node_types` is omitted, every enabled type is included. Naming a type whose feature flag is
+disabled returns 400 with the flag to enable. Unknown types return 400.
+
+**Edge Types** — 19 distinct labels appear in graph payloads (`SubgraphEdge.type`):
+
+| Type | Connects |
+|------|----------|
+| `memory_link` | memory -> memory |
+| `entity_memory` | entity <-> memory |
+| `entity_relationship` | entity -> entity |
+| `entity_project` | entity <-> project |
+| `entity_file` | entity <-> file |
+| `memory_project` | memory <-> project |
+| `memory_document` | memory <-> document |
+| `memory_code_artifact` | memory <-> code artifact |
+| `memory_file` | memory <-> file |
+| `memory_skill` | memory <-> skill |
+| `document_project` | document -> project |
+| `code_artifact_project` | code artifact -> project |
+| `file_project` | file -> project |
+| `skill_project` | skill -> project |
+| `skill_file` | skill <-> file |
+| `skill_code_artifact` | skill <-> code artifact |
+| `skill_document` | skill <-> document |
+| `plan_project` | plan -> project |
+| `plan_task` | plan -> task |
+
+These 19 labels are the whole payload vocabulary. The recursive traversal behind
+`/api/v1/graph/subgraph` runs 36 directional branches, because most relations are walked in
+both directions, and those branches collapse onto the same 19 labels. A count of traversal
+branches is therefore not a count of edge types; 19 is the number a client can receive.
 
 **Response:**
 ```json
@@ -1168,15 +1518,30 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
     "project_count": 3,
     "document_count": 5,
     "code_artifact_count": 8,
+    "file_count": 2,
+    "skill_count": 1,
     "edge_count": 75,
     "memory_link_count": 25,
     "entity_relationship_count": 5,
     "entity_memory_count": 15,
+    "entity_project_count": 4,
     "memory_project_count": 12,
     "document_project_count": 5,
     "code_artifact_project_count": 8,
     "memory_document_count": 3,
-    "memory_code_artifact_count": 2
+    "memory_code_artifact_count": 2,
+    "memory_file_count": 1,
+    "file_project_count": 2,
+    "entity_file_count": 1,
+    "memory_skill_count": 1,
+    "skill_project_count": 1,
+    "skill_file_count": 0,
+    "skill_code_artifact_count": 0,
+    "skill_document_count": 0,
+    "plan_count": 2,
+    "task_count": 9,
+    "plan_project_count": 2,
+    "plan_task_count": 9
   }
 }
 ```
@@ -1194,6 +1559,64 @@ GET /api/v1/graph?limit=50&offset=50&sort_by=importance&sort_order=desc
 GET /api/v1/graph?project_id=4&sort_by=created_at&sort_order=asc
 ```
 
+#### Paging and merge rules
+
+**Ordering is deterministic.** Memories are ordered by the `sort_by` field and then by a fixed
+tiebreak that both databases apply identically. For `created_at` and `updated_at`, ties break by
+memory id in the same direction as `sort_order`. For `importance`, ties break by `created_at`
+descending and then id descending whatever `sort_order` says, so an ascending importance page still
+returns the newest memory first within a tie. Two requests with the same filters and parameters
+therefore return the same memories in the same order, which is what makes merging pages safe, and
+it is why a client may merge pages by edge or node id without re-checking order.
+
+**Nodes are page-scoped.** `nodes` contains only the memories on the requested page, plus the other
+node types the request asked for.
+
+**Edges follow one of two rules**, chosen by `cross_page_edges`:
+
+| `cross_page_edges` | Rule | Endpoints |
+| --- | --- | --- |
+| `false` (default) | `memory_link` is emitted only when both memories are on this page | every edge endpoint is a node in the same response |
+| `true` | `memory_link` is emitted when either memory is on this page | an edge may reference a memory node on another page |
+
+The default is the original behaviour, kept so that clients which assume every edge endpoint is
+present in the same response continue to work unchanged. Nothing about the response shape changes:
+the same fields are present with the same meanings.
+
+**Merge rules for `cross_page_edges=true`.** A client that wants the complete picture:
+
+1. Page with `offset` until `meta.has_more` is false. `offset + meta.memory_count` reaches
+   `meta.total_memory_count` at the same time, so either signal works.
+2. Union the `nodes` arrays. Node ids are unique per node, so dedupe by `node.id`. Ordering is
+   deterministic, so pages do not overlap.
+3. Union the `edges` arrays and **dedupe by `edge.id`**. A link whose endpoints fall on two pages is
+   emitted by both of them, so without deduplication it is counted twice. Edge ids are canonical
+   (`memory_{lower_id}_memory_{higher_id}`), and direction is normalised to lower id first, so the
+   same link is identical on every page that reports it.
+4. Loading is complete when `meta.has_more` is false on the last page.
+
+Node coverage and edge coverage are different guarantees and should not be confused. Fetching every
+page gives every memory node and every `memory_link` whose two memories both match the request
+filters. It does not give edges to memories excluded by those filters: a link to an obsolete memory,
+or to a memory outside `project_id`, is never emitted, because both endpoints must satisfy the same
+predicates as the node query.
+
+```bash
+# Complete crawl with cross-page edges, deduplicating by edge id
+offset=0
+while :; do
+  page=$(GET "/api/v1/graph?limit=100&offset=$offset&cross_page_edges=true")
+  merge_nodes  "$page"    # dedupe by node.id
+  merge_edges  "$page"    # dedupe by edge.id
+  has_more=$(jq -r '.meta.has_more' <<<"$page")
+  [ "$has_more" = "true" ] || break
+  offset=$((offset + 100))
+done
+```
+
+With `cross_page_edges=false`, the same loop is still correct, it simply omits every link whose
+endpoints land on different pages.
+
 ### GET /api/v1/graph/subgraph
 
 Get subgraph centered on a specific node using efficient CTE traversal.
@@ -1203,10 +1626,10 @@ This is the recommended endpoint for graph visualization with depth-limited trav
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `node_id` | string | *required* | Center node (e.g., `memory_1`, `entity_5`, `project_3`, `document_2`, `code_artifact_4`) |
+| `node_id` | string | *required* | Center node: `memory_{id}`, `entity_{id}`, `project_{id}`, `document_{id}`, `code_artifact_{id}`, `file_{id}`, `skill_{id}`, `plan_{id}`, or `task_{id}` |
 | `depth` | int | 2 | Traversal depth (1-3, clamped) |
-| `node_types` | string | `memory,entity,project,document,code_artifact` | Comma-separated list of types to traverse |
-| `max_nodes` | int | 200 | Maximum nodes to return (max 500) |
+| `node_types` | string | all enabled types | Comma-separated list of types to traverse (same 9 types and flags as above) |
+| `max_nodes` | int | 200 | Maximum nodes to return; clamped to `MAX_GRAPH_LIMIT` (default 2000) |
 
 **Response:**
 ```json
@@ -1228,25 +1651,40 @@ This is the recommended endpoint for graph visualization with depth-limited trav
     }
   ],
   "edges": [...],
-  "meta": {
+    "meta": {
     "center_node_id": "memory_1",
     "depth": 2,
-    "node_types": ["memory", "entity"],
+    "node_types": ["code_artifact", "document", "entity", "file", "memory", "plan", "project", "skill", "task"],
     "max_nodes": 200,
     "memory_count": 5,
     "entity_count": 2,
     "project_count": 0,
     "document_count": 0,
     "code_artifact_count": 0,
+    "file_count": 0,
     "edge_count": 6,
     "memory_link_count": 3,
     "entity_relationship_count": 1,
     "entity_memory_count": 2,
+    "entity_project_count": 0,
     "memory_project_count": 0,
     "document_project_count": 0,
     "code_artifact_project_count": 0,
     "memory_document_count": 0,
     "memory_code_artifact_count": 0,
+    "memory_file_count": 0,
+    "file_project_count": 0,
+    "entity_file_count": 0,
+    "skill_count": 0,
+    "memory_skill_count": 0,
+    "skill_project_count": 0,
+    "skill_file_count": 0,
+    "skill_code_artifact_count": 0,
+    "skill_document_count": 0,
+    "plan_count": 0,
+    "task_count": 0,
+    "plan_project_count": 0,
+    "plan_task_count": 0,
     "truncated": false
   }
 }
@@ -1272,7 +1710,11 @@ Get subgraph centered on a specific memory.
   "center_memory_id": 1,
   "meta": {
     "memory_count": 5,
+    "entity_count": 2,
     "edge_count": 4,
+    "memory_link_count": 2,
+    "entity_relationship_count": 1,
+    "entity_memory_count": 1,
     "depth": 1
   }
 }
@@ -1691,6 +2133,7 @@ Query tasks for a plan. The `plan_id` query parameter is required.
       "criteria_met": 0,
       "criteria_total": 2,
       "blocked": false,
+      "dependency_ids": [],
       "created_at": "2024-12-05T10:00:00Z",
       "updated_at": "2024-12-05T10:00:00Z"
     }
@@ -1700,6 +2143,38 @@ Query tasks for a plan. The `plan_id` query parameter is required.
   "offset": 0
 }
 ```
+
+`dependency_ids` lists the tasks that each task depends on, sorted by ascending task ID. It is
+the same list that `GET /api/v1/tasks/{task_id}` returns.
+
+### GET /api/v1/tasks/resolve
+
+Resolve up to 100 task IDs to their titles in one request. This is what a client
+uses to render `dependency_ids`. It resolves any task IDs the caller owns, which may
+come from several plans; dependency IDs themselves stay within a single plan.
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ids` | string | yes | Comma-separated task IDs to resolve (max 100) |
+
+**Response:**
+```json
+{
+  "tasks": [
+    {"id": 1, "title": "Task Title"},
+    {"id": 7, "title": "Blocking task"}
+  ]
+}
+```
+
+Results follow the requested order. An id sent twice is returned twice, in place.
+Ids that are missing or owned by another user
+are omitted, and the response never distinguishes those cases. Validation matches
+the memories lookup: `ids` may be repeated and all occurrences are combined in
+order, each id must be between 1 and 2147483647, and the combined list is limited
+to 100 values. This path is matched before `/api/v1/tasks/{task_id}`.
 
 ### GET /api/v1/tasks/{task_id}
 
@@ -1773,6 +2248,9 @@ Create a new task with optional inline criteria and dependencies.
 | 404 | Plan or dependency task not found |
 | 422 | Invalid state transition |
 
+Successful responses (201) stay flat task objects and add `plugin_warnings` only when nonempty when
+a Task Plugin is registered. Before-save rejections return 400; unavailable before-save returns 503.
+
 ### PUT /api/v1/tasks/{task_id}
 
 Update task metadata. State changes must go through the transition endpoint.
@@ -1792,11 +2270,15 @@ Update task metadata. State changes must go through the transition endpoint.
 | `description` | string | Updated description |
 | `priority` | string | Updated priority: `P0`, `P1`, `P2`, `P3` |
 
-**Response:** Updated task object
+**Response:** Updated task object, with `plugin_warnings` only when nonempty. An update that
+changes nothing skips the plugin entirely.
 
 ### DELETE /api/v1/tasks/{task_id}
 
 Delete a task.
+
+The `delete_task` MCP tool and the CLI (`forgetful call delete_task`) use the same service
+operation.
 
 **Response:**
 ```json
@@ -1804,6 +2286,10 @@ Delete a task.
   "success": true
 }
 ```
+
+Successful responses add `plugin_warnings` only when nonempty. That list can contain warnings from
+two sources: this task's plugin, and plan policy when the deletion auto-completes the parent plan.
+Before-save rejections return 400; unavailable before-save returns 503.
 
 ### POST /api/v1/tasks/{task_id}/transition
 
@@ -1866,7 +2352,9 @@ Other values are rejected rather than converted to an identifier or version.
 | `agent_id` | string | yes | Identifier of the claiming agent |
 | `version` | int | yes | Current version for optimistic concurrency |
 
-**Response:** Updated task object (state set to `doing`, `assigned_agent` set, version incremented)
+**Response:** Updated task object (state set to `doing`, `assigned_agent` set, version incremented),
+with `plugin_warnings` only when nonempty. A claim fires the Task Plugin as a claim whose
+`proposed` carries both the new state and the agent.
 
 **Error Responses:**
 
@@ -1913,8 +2401,13 @@ Add an acceptance criterion to a task.
 
 | Code | Condition |
 |------|-----------|
+| 400 | Task Plugin rejected the criterion |
 | 404 | Task not found |
 | 422 | Task is in a state that does not allow adding criteria |
+| 503 | Task Plugin before-save handler unavailable |
+
+With a Task Plugin registered, the 201 body also carries `plugin_warnings`, and only when it has
+content. The same applies to the criterion and dependency responses below.
 
 ### PUT /api/v1/criteria/{criterion_id}
 
@@ -1933,7 +2426,13 @@ Update a criterion (e.g., mark it as met).
 | `description` | string | Updated description |
 | `met` | bool | Whether the criterion has been met |
 
-**Response:** Updated criterion object
+**Response:** Updated criterion object, with `plugin_warnings` when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the update |
+| 404 | Criterion not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ### DELETE /api/v1/criteria/{criterion_id}
 
@@ -1945,6 +2444,14 @@ Delete an acceptance criterion.
   "success": true
 }
 ```
+
+`plugin_warnings` appears only when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the deletion |
+| 404 | Criterion not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ---
 
@@ -1978,12 +2485,15 @@ and numeric strings are rejected rather than converted to a different task ID.
 }
 ```
 
+`plugin_warnings` appears only when a Task Plugin returned any.
+
 **Error Responses:**
 
 | Code | Condition |
 |------|-----------|
-| 400 | Malformed JSON, non-object body, missing/invalid fields, cyclic dependency, or task depends on itself |
+| 400 | Malformed JSON, non-object body, missing/invalid fields, cyclic dependency, task depends on itself, or Task Plugin rejection |
 | 404 | Task not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ### DELETE /api/v1/tasks/{task_id}/dependencies/{depends_on_task_id}
 
@@ -1995,6 +2505,14 @@ Remove a dependency between two tasks.
   "success": true
 }
 ```
+
+`plugin_warnings` appears only when a Task Plugin returned any.
+
+| Code | Condition |
+|------|-----------|
+| 400 | Task Plugin rejected the removal |
+| 404 | Dependency not found |
+| 503 | Task Plugin before-save handler unavailable |
 
 ---
 
@@ -2022,6 +2540,10 @@ For validation errors (400), the error may contain detailed field-level errors:
 }
 ```
 
+A message for a string that is too long also states the length that was sent, for example
+`"String should have at most 2000 characters (got 2409)"`. MCP tool validation errors
+include the same message, and so do CLI errors.
+
 
 ### Plan write policy and secondary task outcomes
 
@@ -2039,4 +2561,5 @@ or `plan_auto_completion_unavailable`; do not retry the task as if it failed.
 Warn mode can complete the parent with a warning. Other post-commit failures and
 genuine cancellation retain existing propagation; inspect persisted state before
 retrying. Read/list results and stored state contain no transient warnings.
-Plan/task deletion stays REST-only; database cascades do not dispatch per-row hooks.
+Plan/task deletion is also available through the `delete_plan` and `delete_task` MCP tools;
+database cascades do not dispatch per-row hooks.

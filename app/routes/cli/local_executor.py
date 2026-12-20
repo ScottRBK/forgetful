@@ -6,6 +6,8 @@ app.bootstrap instead of a live FastMCP server.
 """
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.bootstrap import Runtime, build_runtime, dispose_runtime
 from app.routes.cli.context import CliContext
 from app.routes.mcp.meta_tools import (
@@ -13,6 +15,7 @@ from app.routes.mcp.meta_tools import (
     build_tool_documentation,
     ensure_tool_executable,
 )
+from app.utils.validation_errors import validation_message
 
 
 class LocalExecutor:
@@ -33,7 +36,11 @@ class LocalExecutor:
         # Copy before injecting ctx so the caller's dict is left untouched
         arguments = dict(arguments)
         arguments["ctx"] = self._ctx
-        return await registry.execute(name=tool_name, arguments=arguments)
+        try:
+            return await registry.execute(name=tool_name, arguments=arguments)
+        except ValidationError as exc:
+            # Same message as the MCP handler, so remote and local calls state the length.
+            raise ValueError(validation_message(exc, root=exc.title)) from exc
 
     async def list_tools(self, category: str | None = None) -> dict[str, Any]:
         return build_discovery_payload(

@@ -23,6 +23,7 @@ from app.models.memory_models import (
     MemoryQueryRequest,
     MemoryQueryResult,
     MemorySummary,
+    MemoryTitleEntry,
     MemoryUpdate,
     ObsoleteMatch,
 )
@@ -669,6 +670,36 @@ class MemoryService:
             importance_max=importance_max,
             updated_from=updated_from,
             updated_to=updated_to,
+        )
+
+    async def get_memory_links_incident_to(
+            self,
+            user_id: UUID,
+            memory_ids: list[int],
+            project_ids: list[int] | None = None,
+    ) -> list[tuple[int, int]]:
+        """Links touching any of ``memory_ids``, for graph overview edges.
+
+        See ``MemoryRepository.get_memory_links_incident_to``. Scoped to the same
+        filtered memory set the caller pages over, so a link whose endpoints land
+        on different pages is still reported, and it is reported on every page
+        that holds one of its endpoints.
+        """
+        return await self.memory_repo.get_memory_links_incident_to(
+            user_id=user_id,
+            memory_ids=memory_ids,
+            project_ids=project_ids,
+        )
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """Resolve memory ids to titles, omitting ids the caller cannot read."""
+        return await self.memory_repo.list_titles_by_ids(
+            user_id=user_id,
+            memory_ids=memory_ids,
         )
 
     async def link_memories(
