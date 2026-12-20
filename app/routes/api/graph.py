@@ -47,7 +47,9 @@ def register(mcp: FastMCP):
         Returns nodes (memories, entities, projects, documents, code_artifacts) and edges.
 
         Query params:
-            project_id: Filter memories to specific project (optional)
+            project_id: Filter to a specific project (optional). Scopes memories
+                      and every project-owned collection: documents, code
+                      artifacts, files, skills, plans and their tasks
             node_types: Comma-separated list of node types to include
                        (default: memory,entity,project,document,code_artifact)
             include_entities: Legacy param, deprecated in favor of node_types
@@ -164,9 +166,11 @@ def register(mcp: FastMCP):
 
         # Validate project_id parameter
         project_ids = None
+        scoped_project_id = None
         if project_id_str:
             try:
-                project_ids = [int(project_id_str)]
+                scoped_project_id = int(project_id_str)
+                project_ids = [scoped_project_id]
             except ValueError:
                 return JSONResponse(
                     {"error": f"Invalid project_id: {project_id_str}. Must be an integer."},
@@ -357,6 +361,7 @@ def register(mcp: FastMCP):
         if include_documents:
             documents = await mcp.document_service.list_documents(
                 user_id=user.id,
+                project_id=scoped_project_id,
             )
 
             for document in documents:
@@ -380,6 +385,7 @@ def register(mcp: FastMCP):
         if include_code_artifacts:
             code_artifacts = await mcp.code_artifact_service.list_code_artifacts(
                 user_id=user.id,
+                project_id=scoped_project_id,
             )
 
             for artifact in code_artifacts:
@@ -403,6 +409,7 @@ def register(mcp: FastMCP):
         if include_files and getattr(mcp, "file_service", None):
             files = await mcp.file_service.list_files(
                 user_id=user.id,
+                project_id=scoped_project_id,
             )
 
             for file_summary in files:
@@ -428,6 +435,7 @@ def register(mcp: FastMCP):
         if include_skills and getattr(mcp, "skill_service", None):
             skills = await mcp.skill_service.list_skills(
                 user_id=user.id,
+                project_id=scoped_project_id,
             )
 
             for skill_summary in skills:
@@ -450,7 +458,9 @@ def register(mcp: FastMCP):
         # Add plan nodes
         plans = []
         if include_plans and getattr(mcp, "plan_service", None):
-            plans = await mcp.plan_service.list_plans(user_id=user.id)
+            plans = await mcp.plan_service.list_plans(
+                user_id=user.id, project_id=scoped_project_id,
+            )
             for plan_summary in plans:
                 seen_plan_ids.add(plan_summary.id)
                 nodes.append({
@@ -471,8 +481,18 @@ def register(mcp: FastMCP):
         # Add task nodes
         tasks = []
         if include_tasks and getattr(mcp, "task_service", None):
-            # When plans are also requested, scope tasks to those plans (one query). Otherwise fetch all.
-            task_filter = sorted(seen_plan_ids) if include_plans else None
+            # Scope tasks to the returned plans when plans are requested. With a
+            # project filter but no plan nodes, derive the plan ids for that
+            # project instead, so tasks stay project-scoped either way.
+            if include_plans:
+                task_filter = sorted(seen_plan_ids)
+            elif scoped_project_id is not None:
+                project_plans = await mcp.plan_service.list_plans(
+                    user_id=user.id, project_id=scoped_project_id,
+                )
+                task_filter = sorted(plan.id for plan in project_plans)
+            else:
+                task_filter = None
             tasks = await mcp.task_service.list_tasks_for_user(
                 user_id=user.id, plan_ids=task_filter,
             )
