@@ -1409,6 +1409,8 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
 | `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
+| `projection` | string | - | Opt in to `compact`: one bounded whole-graph response (see below). Any other value returns 400 |
+| `max_nodes` | int | 10000 | Compact mode only: bound on returned nodes, clamped to 100000. Minimum 1 |
 
 **Node Types** (9):
 
@@ -1616,6 +1618,28 @@ done
 
 With `cross_page_edges=false`, the same loop is still correct, it simply omits every link whose
 endpoints land on different pages.
+
+#### Compact projection (`projection=compact`)
+
+Opt-in alternative for canvas clients that paint the whole graph: one bounded request returns
+the whole graph once, instead of a paginated walk in which every non-memory collection repeats
+on every page. Node `data` keeps only the fields clients paint or scope by (`importance`,
+`project_id`, `plan_id`, each only when present); edges keep `id`/`source`/`target`/`type`,
+plus `data.relationship_type` on `entity_relationship` edges. `limit`/`offset` paging does not
+apply in this mode. `meta.projection` is `"compact"`, `meta.totals` gives whole-collection
+counts per node type, and `meta.nodes_total`/`meta.edges_total` give graph-wide totals.
+
+When the graph has more nodes than `max_nodes`, the response is sampled rather than truncated
+arbitrarily: project anchors first, then a per-type floor by degree (so rare types survive),
+then a global highest-degree fill (so the connected skeleton survives). Edges are the induced
+subgraph on the returned nodes. `meta.sampled` (also `meta.truncated`) is true and
+`meta.has_more` is true exactly in that case, so a client must not claim completeness from a
+sampled response. Deterministic tie-breaking (degree desc, type, id) makes repeated requests
+at the same bound return the same sample.
+
+```bash
+GET "/api/v1/graph?projection=compact&node_types=memory,entity,project&max_nodes=10000"
+```
 
 ### GET /api/v1/graph/subgraph
 

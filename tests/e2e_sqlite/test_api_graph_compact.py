@@ -1,0 +1,235 @@
+"""Tests for the opt-in compact graph projection (?projection=compact).
+
+The default paginated response must be unchanged; compact mode returns
+one bounded whole-graph response with slim node/edge payloads and, when
+the bound bites, a sampled flag with per-type totals.
+"""
+import pytest
+
+from app.routes.api.graph import _sample_graph_nodes
+
+
+async def _memory(http_client, title, importance=7, project_ids=None):
+    payload = {
+        "title": title,
+        "content": f"Content for {title}",
+        "context": "Compact graph test",
+        "keywords": [title.lower().replace(" ", "_")],
+        "tags": ["compact-test"],
+        "importance": importance,
+    }
+    if project_ids is not None:
+        payload["project_ids"] = project_ids
+    resp = await http_client.post("/api/v1/memories", json=payload)
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()["id"]
+
+
+async def _entity(http_client, name):
+    resp = await http_client.post("/api/v1/entities", json={
+        "name": name,
+        "entity_type": "Organization",
+        "notes": "entity notes that must not reach the compact payload",
+        "tags": ["compact-test"],
+    })
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()["id"]
+
+
+async def _project(http_client, name):
+    resp = await http_client.post("/api/v1/projects", json={
+        "name": name,
+        "description": "Project for compact graph test",
+        "project_type": "development",
+    })
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_compact_shape_and_meta(http_client):
+    project_id = await _project(http_client, "Compact Project")
+    mem1 = await _memory(http_client, "Compact Memory One", importance=8)
+    mem2 = await _memory(http_client, "Compact Memory Two", importance=3)
+    await http_client.post(f"/api/v1/memories/{mem1}/links", json={"related_ids": [mem2]})
+    ent1 = await _entity(http_client, "Compact Entity One")
+    ent2 = await _entity(http_client, "Compact Entity Two")
+    await http_client.post(f"/api/v1/entities/{ent1}/relationships", json={
+        "target_entity_id": ent2,
+        "relationship_type": "works_at",
+        "strength": 0.9,
+        "confidence": 0.95,
+    })
+    plan_resp = await http_client.post("/api/v1/plans", json={
+        "title": "Compact Plan", "project_id": project_id, "goal": "Goal",
+    })
+    assert plan_resp.status_code in (200, 201), plan_resp.text
+    plan_id = plan_resp.json()["id"]
+    task_resp = await http_client.post("/api/v1/tasks", json={
+        "title": "Compact Task", "plan_id": plan_id,
+    })
+    assert task_resp.status_code in (200, 201), task_resp.text
+    task_id = task_resp.json()["id"]
+
+    response = await http_client.get(
+        "/api/v1/graph?projection=compact"
+        "&node_types=memory,entity,project,plan,task",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    meta = data["meta"]
+    assert meta["projection"] == "compact"
+    assert meta["sampled"] is False
+    assert meta["truncated"] is False
+    assert meta["has_more"] is False
+    assert meta["nodes_total"] == len(data["nodes"])
+    assert meta["edges_total"] == len(data["edges"])
+    assert meta["totals"]["memory"] == 2
+    assert meta["totals"]["entity"] == 2
+    assert meta["totals"]["project"] == 1
+    assert meta["totals"]["plan"] == 1
+    assert meta["totals"]["task"] == 1
+    assert meta["total_memory_count"] == 2
+
+    by_id = {n["id"]: n for n in data["nodes"]}
+    # Painted/scope fields survive; detail-panel fields do not.
+    assert by_id[f"memory_{mem1}"]["data"] == {"importance": 8}
+    assert by_id[f"memory_{mem2}"]["data"] == {"importance": 3}
+    assert by_id[f"entity_{ent1}"]["data"] == {}
+    assert by_id[f"entity_{ent1}"]["label"] == "Compact Entity One"
+    assert by_id[f"plan_{plan_id}"]["data"] == {"project_id": project_id}
+    assert by_id[f"task_{task_id}"]["data"] == {"plan_id": plan_id}
+    assert by_id[f"project_{project_id}"]["data"] == {}
+
+    rel_edges = [e for e in data["edges"] if e["type"] == "entity_relationship"]
+    assert len(rel_edges) == 1
+    assert rel_edges[0]["data"] == {"relationship_type": "works_at"}
+    link_edges = [e for e in data["edges"] if e["type"] == "memory_link"]
+    assert len(link_edges) >= 1
+    assert "data" not in link_edges[0]
+
+
+@pytest.mark.asyncio
+async def test_default_response_unchanged_without_projection(http_client):
+    mem_id = await _memory(http_client, "Default Shape Memory", importance=6)
+    response = await http_client.get("/api/v1/graph?node_types=memory")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "projection" not in data["meta"]
+    assert "sampled" not in data["meta"]
+    assert "totals" not in data["meta"]
+    node = next(n for n in data["nodes"] if n["id"] == f"memory_{mem_id}")
+    # The fat default payload is untouched by the opt-in branch.
+    assert node["data"]["tags"] == ["compact-test"]
+    assert node["data"]["title"] == "Default Shape Memory"
+    assert "created_at" in node["data"]
+
+
+@pytest.mark.asyncio
+async def test_compact_rejects_bad_params(http_client):
+    bad_projection = await http_client.get("/api/v1/graph?projection=slim")
+    assert bad_projection.status_code == 400
+    zero_cap = await http_client.get("/api/v1/graph?projection=compact&max_nodes=0")
+    assert zero_cap.status_code == 400
+    text_cap = await http_client.get("/api/v1/graph?projection=compact&max_nodes=abc")
+    assert text_cap.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_compact_sampling_is_bounded_and_honest(http_client):
+    project_id = await _project(http_client, "Sampling Project")
+    center = await _memory(http_client, "Sampling Center Memory")
+    leaves = [
+        await _memory(http_client, f"Sampling Leaf {i}") for i in range(11)
+    ]
+    for leaf in leaves:
+        await http_client.post(
+            f"/api/v1/memories/{center}/links", json={"related_ids": [leaf]},
+        )
+    entity_id = await _entity(http_client, "Sampling Rare Entity")
+    await http_client.post(f"/api/v1/entities/{entity_id}/memories", json={
+        "memory_id": leaves[0],
+    })
+
+    response = await http_client.get(
+        "/api/v1/graph?projection=compact&max_nodes=6"
+        "&node_types=memory,entity,project",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    meta = data["meta"]
+    assert len(data["nodes"]) <= 6
+    assert meta["sampled"] is True
+    assert meta["truncated"] is True
+    assert meta["has_more"] is True
+    assert meta["nodes_total"] == 14
+    assert meta["totals"]["memory"] == 12
+    assert meta["totals"]["entity"] == 1
+    assert meta["totals"]["project"] == 1
+    assert meta["memory_count"] == len(
+        [n for n in data["nodes"] if n["type"] == "memory"],
+    )
+    returned_ids = {n["id"] for n in data["nodes"]}
+    # Project anchor, rare-type outlier and the degree hub all survive.
+    assert f"project_{project_id}" in returned_ids
+    assert f"entity_{entity_id}" in returned_ids
+    assert f"memory_{center}" in returned_ids
+    # Edges are induced on the returned node set.
+    for edge in data["edges"]:
+        assert edge["source"] in returned_ids
+        assert edge["target"] in returned_ids
+
+
+@pytest.mark.asyncio
+async def test_compact_project_filter_scopes_memories(http_client):
+    p1 = await _project(http_client, "Filter Project One")
+    p2 = await _project(http_client, "Filter Project Two")
+    keep = await _memory(http_client, "Kept Project Memory", project_ids=[p1])
+    await _memory(http_client, "Dropped Project Memory", project_ids=[p2])
+
+    response = await http_client.get(
+        f"/api/v1/graph?projection=compact&project_id={p1}&node_types=memory,project",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    memory_ids = {n["id"] for n in data["nodes"] if n["type"] == "memory"}
+    assert memory_ids == {f"memory_{keep}"}
+    assert data["meta"]["totals"]["memory"] == 1
+    assert data["meta"]["total_memory_count"] == 1
+
+
+def test_sampler_respects_cap_and_keeps_hub_and_rare_type():
+    nodes = (
+        [{"id": "project_1", "type": "project", "label": "P", "data": {}}]
+        + [{"id": f"memory_{i}", "type": "memory", "label": f"M{i}", "data": {}}
+           for i in range(1, 21)]
+        + [{"id": "skill_1", "type": "skill", "label": "S", "data": {}}]
+    )
+    edges = [
+        {"id": f"e{i}", "source": "memory_1", "target": f"memory_{i}", "type": "memory_link"}
+        for i in range(2, 21)
+    ] + [
+        {"id": "e_proj", "source": "project_1", "target": "memory_1", "type": "memory_project"},
+        {"id": "e_skill", "source": "skill_1", "target": "memory_20", "type": "memory_skill"},
+    ]
+    kept, kept_edges, sampled = _sample_graph_nodes(nodes, edges, 5)
+    assert sampled is True
+    assert len(kept) == 5
+    kept_ids = {n["id"] for n in kept}
+    assert "project_1" in kept_ids
+    assert "memory_1" in kept_ids  # hub
+    assert "skill_1" in kept_ids  # rare type floor
+    for edge in kept_edges:
+        assert edge["source"] in kept_ids and edge["target"] in kept_ids
+    # Deterministic: same input, same selection, same order.
+    kept2, kept_edges2, _ = _sample_graph_nodes(nodes, edges, 5)
+    assert [n["id"] for n in kept] == [n["id"] for n in kept2]
+    assert [e["id"] for e in kept_edges] == [e["id"] for e in kept_edges2]
+
+
+def test_sampler_noop_under_cap():
+    nodes = [{"id": "memory_1", "type": "memory", "label": "M", "data": {}}]
+    kept, kept_edges, sampled = _sample_graph_nodes(nodes, [], 10)
+    assert kept == nodes
+    assert kept_edges == []
+    assert sampled is False
