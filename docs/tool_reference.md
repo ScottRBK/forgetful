@@ -288,14 +288,17 @@ Retrieve complete memory details by ID.
 
 **Parameters:**
 - `memory_id` (required): Memory ID
+- `track_access` (optional, default: `true`): Boolean. Set to `false` to skip read-event emission and usage-counter updates (`access_count` / `last_accessed_at`) for admin, audit, or inspection reads.
 
 **Returns:**
 - Complete memory object with all fields and relationships
-- `access_count` / `last_accessed_at` on the **full** `Memory`. On upstream they increment when `memory.read` fires, which requires `ACTIVITY_TRACK_READS=true` and an EventBus. Not writable via `update_memory`.
+- `access_count` / `last_accessed_at` on the **full** `Memory`. On upstream they increment when `memory.read` fires, which requires `ACTIVITY_TRACK_READS=true` and an EventBus (unless `track_access=false` is passed). Not writable via `update_memory`.
 
 **Example:**
 ```python
 memory = execute_forgetful_tool("get_memory", {"memory_id": 156})
+# Inspection read without mutating access_count / last_accessed_at
+memory = execute_forgetful_tool("get_memory", {"memory_id": 156, "track_access": False})
 ```
 
 ### `update_memory`

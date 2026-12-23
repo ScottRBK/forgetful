@@ -27,7 +27,12 @@ from app.models.memory_models import (
     MemoryUpdate,
 )
 from app.models.write_plugin_models import MemoryLinkResult
-from app.routes.api.params import parse_int_list_param, parse_int_param, parse_path_int
+from app.routes.api.params import (
+    parse_bool_param,
+    parse_int_list_param,
+    parse_int_param,
+    parse_path_int,
+)
 from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     MemoryCreateWriteResponse,
@@ -247,6 +252,7 @@ def register(mcp: FastMCP):
 
         try:
             memory_id = parse_path_int(request, "memory_id")
+            track_access = parse_bool_param(request.query_params, "track_access", True)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -254,6 +260,7 @@ def register(mcp: FastMCP):
             memory = await mcp.memory_service.get_memory(
                 user_id=user.id,
                 memory_id=memory_id,
+                track_access=track_access,
             )
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
