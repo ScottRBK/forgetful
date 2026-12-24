@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from app.config.logging_config import logging
 from app.exceptions import ConflictError, NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Criterion,
     CriterionCreate,
@@ -486,6 +487,29 @@ class PostgresTaskRepository:
             return [Criterion.model_validate(c) for c in result.scalars().all()]
 
     # ---- Dependencies ----
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        plan_ids: list[int] | None = None,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow task rows (id, title, plan_id) for compact."""
+        if plan_ids is not None and len(plan_ids) == 0:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            stmt = (
+                select(TasksTable.id, TasksTable.title, TasksTable.plan_id)
+                .where(TasksTable.user_id == user_id)
+            )
+            if plan_ids is not None:
+                stmt = stmt.where(TasksTable.plan_id.in_(plan_ids))
+            rows = (await session.execute(
+                stmt.order_by(TasksTable.created_at.asc()),
+            )).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], plan_id=r[2]) for r in rows
+        ]
 
     async def list_titles_by_ids(
         self,

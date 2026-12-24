@@ -13,6 +13,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 
 
 class FileRepository(Protocol):
@@ -101,6 +102,15 @@ class FileRepository(Protocol):
         The entry's ``title`` is the file's ``filename``, because files have no
         title field. Ids that are missing or owned by another user are omitted.
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow file rows (id, filename as label, project_id) for the
+        compact projection. Same user predicate and created_at-desc
+        ordering as ``list_files``."""
         ...
 
     async def update_file(

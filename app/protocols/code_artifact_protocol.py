@@ -13,6 +13,7 @@ from app.models.code_artifact_models import (
     CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 
 
 class CodeArtifactRepository(Protocol):
@@ -100,6 +101,15 @@ class CodeArtifactRepository(Protocol):
 
         Ids that are missing or owned by another user are omitted.
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow code artifact rows (id, title, project_id) for the
+        compact projection. Same user predicate and created_at-desc
+        ordering as ``list_code_artifacts``."""
         ...
 
     async def update_code_artifact(

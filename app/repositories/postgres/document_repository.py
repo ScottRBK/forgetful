@@ -14,6 +14,7 @@ from app.models.document_models import (
     DocumentTitleEntry,
     DocumentUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
 from app.repositories.postgres.postgres_tables import (
     DocumentsTable,
@@ -223,6 +224,21 @@ class PostgresDocumentRepository:
             )
             result = await session.execute(stmt)
             return [DocumentSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow document rows (id, title, project_id) for compact."""
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(DocumentsTable.id, DocumentsTable.title, DocumentsTable.project_id)
+                .where(DocumentsTable.user_id == user_id)
+                .order_by(DocumentsTable.created_at.desc()),
+            )).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows
+        ]
 
     async def list_titles_by_ids(
             self,

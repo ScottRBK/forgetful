@@ -14,6 +14,7 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import BundleReadDeniedError, NotFoundError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
+from app.models.graph_models import GraphProjectionEntry
 from app.models.skill_bundle_models import (
     PreparedBundleResource,
     SkillBundle,
@@ -310,6 +311,13 @@ class SkillService:
             )
 
         return skills
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow skill rows for the compact graph projection."""
+        return await self.skill_repo.list_graph_entries(user_id=user_id)
 
     async def list_skills_page(
         self,

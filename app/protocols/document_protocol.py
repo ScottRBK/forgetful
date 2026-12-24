@@ -13,6 +13,7 @@ from app.models.document_models import (
     DocumentTitleEntry,
     DocumentUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 
 
 class DocumentRepository(Protocol):
@@ -100,6 +101,15 @@ class DocumentRepository(Protocol):
 
         Ids that are missing or owned by another user are omitted.
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow document rows (id, title, project_id) for the compact
+        projection. Same user predicate and created_at-desc ordering
+        as ``list_documents``."""
         ...
 
     async def update_document(

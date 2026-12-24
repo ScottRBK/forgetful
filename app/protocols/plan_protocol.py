@@ -1,6 +1,7 @@
 from typing import Protocol
 from uuid import UUID
 
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Plan,
     PlanCreate,
@@ -24,6 +25,15 @@ class PlanRepository(Protocol):
         status: PlanStatus | None = None,
         external_ref: str | None = None,
     ) -> list[PlanSummary]: ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow plan rows (id, title, project_id) for the compact
+        projection. Same user predicate and created_at-desc ordering
+        as ``list_plans``."""
+        ...
 
     async def list_plans_page(
         self,

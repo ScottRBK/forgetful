@@ -16,6 +16,7 @@ from app.models.entity_models import (
     EntityType,
     EntityUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 
 
 class EntityRepository(Protocol):
@@ -88,6 +89,20 @@ class EntityRepository(Protocol):
             - entities: List of EntitySummary (lightweight, excludes notes)
             - total_count: Total matching entities before pagination
             Sorted by creation date (newest first), then by ID for deterministic ordering
+        """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int = 10000,
+        offset: int = 0,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow entity rows (id, name) for the compact projection.
+
+        Same user predicate and ordering (created_at desc, id desc)
+        as ``list_entities``; no total is returned.
         """
         ...
 

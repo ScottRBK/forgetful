@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config.logging_config import logging
 from app.exceptions import ConflictError, NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Plan,
     PlanCreate,
@@ -94,6 +95,21 @@ class SqlitePlanRepository:
             result = await session.execute(stmt)
             plans_orm = result.scalars().all()
             return [PlanSummary.model_validate(p) for p in plans_orm]
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow plan rows (id, title, project_id) for compact."""
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(PlansTable.id, PlansTable.title, PlansTable.project_id)
+                .where(PlansTable.user_id == str(user_id))
+                .order_by(PlansTable.created_at.desc()),
+            )).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows
+        ]
 
     async def list_plans_page(
         self,

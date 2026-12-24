@@ -15,6 +15,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
 from app.repositories.postgres.postgres_tables import (
     FilesTable,
@@ -218,6 +219,21 @@ class PostgresFileRepository:
             )
             result = await session.execute(stmt)
             return [FileSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow file rows (id, filename, project_id) for compact."""
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(FilesTable.id, FilesTable.filename, FilesTable.project_id)
+                .where(FilesTable.user_id == user_id)
+                .order_by(FilesTable.created_at.desc()),
+            )).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows
+        ]
 
     async def list_titles_by_ids(
             self,

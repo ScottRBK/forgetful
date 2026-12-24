@@ -25,6 +25,7 @@ from app.models.code_artifact_models import (
     CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.write_plugin_models import (
     CodeArtifactDeletedRequest,
     CodeArtifactDeleteResult,
@@ -340,6 +341,13 @@ class CodeArtifactService:
             user_id=user_id,
             artifact_ids=artifact_ids,
         )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow code artifact rows for the compact graph projection."""
+        return await self.artifact_repo.list_graph_entries(user_id=user_id)
 
     async def update_code_artifact(
         self,

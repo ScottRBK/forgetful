@@ -14,6 +14,7 @@ from app.models.code_artifact_models import (
     CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
 from app.repositories.postgres.postgres_tables import CodeArtifactsTable
 from app.repositories.postgres.project_reference import ensure_project_owned
@@ -218,6 +219,21 @@ class PostgresCodeArtifactRepository:
             )
             result = await session.execute(stmt)
             return [CodeArtifactSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow code artifact rows (id, title, project_id) for compact."""
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(CodeArtifactsTable.id, CodeArtifactsTable.title, CodeArtifactsTable.project_id)
+                .where(CodeArtifactsTable.user_id == user_id)
+                .order_by(CodeArtifactsTable.created_at.desc()),
+            )).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows
+        ]
 
     async def list_titles_by_ids(
             self,

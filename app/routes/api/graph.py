@@ -802,6 +802,380 @@ def register(mcp: FastMCP):
         return nodes, edges, total_memory_count
 
 
+    async def _assemble_compact_graph_page(
+        user,
+        *,
+        include_memories: bool,
+        include_entities: bool,
+        include_projects: bool,
+        include_documents: bool,
+        include_code_artifacts: bool,
+        include_files: bool,
+        include_skills: bool,
+        include_plans: bool,
+        include_tasks: bool,
+        project_ids: list[int] | None,
+        sort_by: str,
+        sort_order: str,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+        """Assemble the whole graph from narrow projection rows.
+
+        Compact-only path: every collection is selected through
+        ``list_graph_entries`` (identity, label and the few shipped
+        attributes, with the user predicate in the query), so no
+        complete domain objects are hydrated for fields the compact
+        payload discards. Node and edge sets, ordering, dedupe and
+        scoping mirror ``_assemble_graph_page`` with
+        ``cross_page_edges=True`` exactly; only the selected columns
+        differ. Returns (nodes, edges, total_memory_count) with
+        nodes already in compact shape.
+        """
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        seen_edge_ids: set[str] = set()
+        seen_memory_ids: set[int] = set()
+        seen_project_ids: set[int] = set()
+        seen_document_ids: set[int] = set()
+        seen_code_artifact_ids: set[int] = set()
+        seen_file_ids: set[int] = set()
+        seen_skill_ids: set[int] = set()
+        seen_plan_ids: set[int] = set()
+        seen_task_ids: set[int] = set()
+        seen_entity_ids: set[int] = set()
+
+        def _add_edge(edge: dict[str, Any]) -> None:
+            if edge["id"] not in seen_edge_ids:
+                seen_edge_ids.add(edge["id"])
+                edges.append(edge)
+
+        memory_entries = []
+        total_memory_count = 0
+        if include_memories:
+            memory_entries, total_memory_count = await mcp.memory_service.list_graph_entries(
+                user_id=user.id,
+                project_ids=project_ids,
+                sort_by=sort_by,
+                sort_order=sort_order,
+            )
+            for entry in memory_entries:
+                seen_memory_ids.add(entry.id)
+                data: dict[str, Any] = {}
+                if entry.importance is not None:
+                    data["importance"] = entry.importance
+                nodes.append({
+                    "id": f"memory_{entry.id}",
+                    "type": "memory",
+                    "label": entry.label,
+                    "data": data,
+                })
+            if seen_memory_ids:
+                memory_links = await mcp.memory_service.get_memory_links_incident_to(
+                    user_id=user.id,
+                    memory_ids=sorted(seen_memory_ids),
+                    project_ids=project_ids,
+                )
+                for source_id, target_id in memory_links:
+                    low, high = sorted((source_id, target_id))
+                    _add_edge({
+                        "id": f"memory_{low}_memory_{high}",
+                        "source": f"memory_{low}",
+                        "target": f"memory_{high}",
+                        "type": "memory_link",
+                    })
+
+        if include_entities:
+            entity_entries = await mcp.entity_service.list_graph_entries(user_id=user.id)
+            for entry in entity_entries:
+                seen_entity_ids.add(entry.id)
+                nodes.append({
+                    "id": f"entity_{entry.id}",
+                    "type": "entity",
+                    "label": entry.label,
+                    "data": {},
+                })
+            entity_relationships = await mcp.entity_service.get_all_entity_relationships(
+                user_id=user.id,
+            )
+            for rel in entity_relationships:
+                if rel.source_entity_id in seen_entity_ids and rel.target_entity_id in seen_entity_ids:
+                    min_id = min(rel.source_entity_id, rel.target_entity_id)
+                    max_id = max(rel.source_entity_id, rel.target_entity_id)
+                    _add_edge({
+                        "id": f"entity_{min_id}_entity_{max_id}",
+                        "source": f"entity_{rel.source_entity_id}",
+                        "target": f"entity_{rel.target_entity_id}",
+                        "type": "entity_relationship",
+                        "data": {
+                            "relationship_type": rel.relationship_type,
+                            "strength": rel.strength,
+                            "confidence": rel.confidence,
+                            "metadata": rel.metadata,
+                        },
+                    })
+            entity_memory_links = await mcp.entity_service.get_all_entity_memory_links(
+                user_id=user.id,
+            )
+            for entity_id, mem_id in entity_memory_links:
+                if entity_id in seen_entity_ids and mem_id in seen_memory_ids:
+                    _add_edge({
+                        "id": f"entity_{entity_id}_memory_{mem_id}",
+                        "source": f"entity_{entity_id}",
+                        "target": f"memory_{mem_id}",
+                        "type": "entity_memory",
+                    })
+
+        project_entries = []
+        if include_projects:
+            project_entries = await mcp.project_service.list_graph_entries(user_id=user.id)
+            for entry in project_entries:
+                seen_project_ids.add(entry.id)
+                nodes.append({
+                    "id": f"project_{entry.id}",
+                    "type": "project",
+                    "label": entry.label,
+                    "data": {},
+                })
+
+        document_entries = []
+        if include_documents:
+            document_entries = await mcp.document_service.list_graph_entries(user_id=user.id)
+            for entry in document_entries:
+                seen_document_ids.add(entry.id)
+                nodes.append({
+                    "id": f"document_{entry.id}",
+                    "type": "document",
+                    "label": entry.label,
+                    "data": {},
+                })
+
+        code_artifact_entries = []
+        if include_code_artifacts:
+            code_artifact_entries = await mcp.code_artifact_service.list_graph_entries(user_id=user.id)
+            for entry in code_artifact_entries:
+                seen_code_artifact_ids.add(entry.id)
+                nodes.append({
+                    "id": f"code_artifact_{entry.id}",
+                    "type": "code_artifact",
+                    "label": entry.label,
+                    "data": {},
+                })
+
+        file_entries = []
+        if include_files and getattr(mcp, "file_service", None):
+            file_entries = await mcp.file_service.list_graph_entries(user_id=user.id)
+            for entry in file_entries:
+                seen_file_ids.add(entry.id)
+                nodes.append({
+                    "id": f"file_{entry.id}",
+                    "type": "file",
+                    "label": entry.label,
+                    "data": {"project_id": entry.project_id} if entry.project_id is not None else {},
+                })
+
+        skill_entries = []
+        if include_skills and getattr(mcp, "skill_service", None):
+            skill_entries = await mcp.skill_service.list_graph_entries(user_id=user.id)
+            for entry in skill_entries:
+                seen_skill_ids.add(entry.id)
+                skill_data: dict[str, Any] = {}
+                if entry.importance is not None:
+                    skill_data["importance"] = entry.importance
+                if entry.project_id is not None:
+                    skill_data["project_id"] = entry.project_id
+                nodes.append({
+                    "id": f"skill_{entry.id}",
+                    "type": "skill",
+                    "label": entry.label,
+                    "data": skill_data,
+                })
+
+        plan_entries = []
+        if include_plans and getattr(mcp, "plan_service", None):
+            plan_entries = await mcp.plan_service.list_graph_entries(user_id=user.id)
+            for entry in plan_entries:
+                seen_plan_ids.add(entry.id)
+                nodes.append({
+                    "id": f"plan_{entry.id}",
+                    "type": "plan",
+                    "label": entry.label,
+                    "data": {"project_id": entry.project_id} if entry.project_id is not None else {},
+                })
+
+        task_entries = []
+        if include_tasks and getattr(mcp, "task_service", None):
+            task_filter = sorted(seen_plan_ids) if include_plans else None
+            task_entries = await mcp.task_service.list_graph_entries(
+                user_id=user.id, plan_ids=task_filter,
+            )
+            for entry in task_entries:
+                seen_task_ids.add(entry.id)
+                nodes.append({
+                    "id": f"task_{entry.id}",
+                    "type": "task",
+                    "label": entry.label,
+                    "data": {"plan_id": entry.plan_id} if entry.plan_id is not None else {},
+                })
+
+        if include_memories and include_projects:
+            for entry in memory_entries:
+                for proj_id in entry.project_ids:
+                    if proj_id in seen_project_ids:
+                        _add_edge({
+                            "id": f"memory_{entry.id}_project_{proj_id}",
+                            "source": f"memory_{entry.id}",
+                            "target": f"project_{proj_id}",
+                            "type": "memory_project",
+                        })
+        if include_documents and include_projects:
+            for entry in document_entries:
+                if entry.project_id and entry.project_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"document_{entry.id}_project_{entry.project_id}",
+                        "source": f"document_{entry.id}",
+                        "target": f"project_{entry.project_id}",
+                        "type": "document_project",
+                    })
+        if include_code_artifacts and include_projects:
+            for entry in code_artifact_entries:
+                if entry.project_id and entry.project_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"code_artifact_{entry.id}_project_{entry.project_id}",
+                        "source": f"code_artifact_{entry.id}",
+                        "target": f"project_{entry.project_id}",
+                        "type": "code_artifact_project",
+                    })
+        if include_entities and include_projects:
+            entity_project_links = await mcp.entity_service.get_all_entity_project_links(
+                user_id=user.id,
+            )
+            for entity_id, proj_id in entity_project_links:
+                if entity_id in seen_entity_ids and proj_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"entity_{entity_id}_project_{proj_id}",
+                        "source": f"entity_{entity_id}",
+                        "target": f"project_{proj_id}",
+                        "type": "entity_project",
+                    })
+        if include_memories and include_documents:
+            for entry in memory_entries:
+                for doc_id in entry.document_ids:
+                    if doc_id in seen_document_ids:
+                        _add_edge({
+                            "id": f"memory_{entry.id}_document_{doc_id}",
+                            "source": f"memory_{entry.id}",
+                            "target": f"document_{doc_id}",
+                            "type": "memory_document",
+                        })
+        if include_memories and include_code_artifacts:
+            for entry in memory_entries:
+                for artifact_id in entry.code_artifact_ids:
+                    if artifact_id in seen_code_artifact_ids:
+                        _add_edge({
+                            "id": f"memory_{entry.id}_code_artifact_{artifact_id}",
+                            "source": f"memory_{entry.id}",
+                            "target": f"code_artifact_{artifact_id}",
+                            "type": "memory_code_artifact",
+                        })
+        if include_memories and include_files:
+            for entry in memory_entries:
+                for fid in entry.file_ids:
+                    if fid in seen_file_ids:
+                        _add_edge({
+                            "id": f"memory_{entry.id}_file_{fid}",
+                            "source": f"memory_{entry.id}",
+                            "target": f"file_{fid}",
+                            "type": "memory_file",
+                        })
+        if include_files and include_projects:
+            for entry in file_entries:
+                if entry.project_id and entry.project_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"file_{entry.id}_project_{entry.project_id}",
+                        "source": f"file_{entry.id}",
+                        "target": f"project_{entry.project_id}",
+                        "type": "file_project",
+                    })
+        if include_entities and include_files:
+            entity_file_links = await mcp.entity_service.get_all_entity_file_links(
+                user_id=user.id,
+            )
+            for entity_id, fid in entity_file_links:
+                if entity_id in seen_entity_ids and fid in seen_file_ids:
+                    _add_edge({
+                        "id": f"entity_{entity_id}_file_{fid}",
+                        "source": f"entity_{entity_id}",
+                        "target": f"file_{fid}",
+                        "type": "entity_file",
+                    })
+        if include_memories and include_skills:
+            for entry in memory_entries:
+                for sid in entry.skill_ids:
+                    if sid in seen_skill_ids:
+                        _add_edge({
+                            "id": f"memory_{entry.id}_skill_{sid}",
+                            "source": f"memory_{entry.id}",
+                            "target": f"skill_{sid}",
+                            "type": "memory_skill",
+                        })
+        if include_skills and include_projects:
+            for entry in skill_entries:
+                if entry.project_id and entry.project_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"skill_{entry.id}_project_{entry.project_id}",
+                        "source": f"skill_{entry.id}",
+                        "target": f"project_{entry.project_id}",
+                        "type": "skill_project",
+                    })
+        if include_skills and include_files and getattr(mcp, "skill_service", None):
+            skill_file_links = await mcp.skill_service.get_all_skill_file_links(user_id=user.id)
+            for skill_id, fid in skill_file_links:
+                if skill_id in seen_skill_ids and fid in seen_file_ids:
+                    _add_edge({
+                        "id": f"skill_{skill_id}_file_{fid}",
+                        "source": f"skill_{skill_id}",
+                        "target": f"file_{fid}",
+                        "type": "skill_file",
+                    })
+        if include_skills and include_code_artifacts and getattr(mcp, "skill_service", None):
+            skill_artifact_links = await mcp.skill_service.get_all_skill_code_artifact_links(user_id=user.id)
+            for skill_id, artifact_id in skill_artifact_links:
+                if skill_id in seen_skill_ids and artifact_id in seen_code_artifact_ids:
+                    _add_edge({
+                        "id": f"skill_{skill_id}_code_artifact_{artifact_id}",
+                        "source": f"skill_{skill_id}",
+                        "target": f"code_artifact_{artifact_id}",
+                        "type": "skill_code_artifact",
+                    })
+        if include_skills and include_documents and getattr(mcp, "skill_service", None):
+            skill_doc_links = await mcp.skill_service.get_all_skill_document_links(user_id=user.id)
+            for skill_id, doc_id in skill_doc_links:
+                if skill_id in seen_skill_ids and doc_id in seen_document_ids:
+                    _add_edge({
+                        "id": f"skill_{skill_id}_document_{doc_id}",
+                        "source": f"skill_{skill_id}",
+                        "target": f"document_{doc_id}",
+                        "type": "skill_document",
+                    })
+        if include_plans and include_projects:
+            for entry in plan_entries:
+                if entry.project_id and entry.project_id in seen_project_ids:
+                    _add_edge({
+                        "id": f"plan_{entry.id}_project_{entry.project_id}",
+                        "source": f"plan_{entry.id}",
+                        "target": f"project_{entry.project_id}",
+                        "type": "plan_project",
+                    })
+        if include_plans and include_tasks:
+            for entry in task_entries:
+                if entry.plan_id in seen_plan_ids and entry.id in seen_task_ids:
+                    _add_edge({
+                        "id": f"plan_{entry.plan_id}_task_{entry.id}",
+                        "source": f"plan_{entry.plan_id}",
+                        "target": f"task_{entry.id}",
+                        "type": "plan_task",
+                    })
+        return nodes, edges, total_memory_count
+
     @mcp.custom_route("/api/v1/graph", methods=["GET"])
     async def get_graph(request: Request) -> JSONResponse:
         """Get graph data for visualization.
@@ -968,18 +1342,7 @@ def register(mcp: FastMCP):
                     status_code=400,
                 )
             max_nodes = min(max_nodes, COMPACT_MAX_NODES_CAP)
-            if include_memories:
-                _, total_memories = await mcp.memory_service.list_memories(
-                    user_id=user.id,
-                    limit=1,
-                    offset=0,
-                    project_ids=project_ids,
-                    sort_by=sort_by,
-                    sort_order=sort_order,
-                )
-            else:
-                total_memories = 0
-            all_nodes, all_edges, total_memory_count = await _assemble_graph_page(
+            all_nodes, all_edges, total_memory_count = await _assemble_compact_graph_page(
                 user,
                 include_memories=include_memories,
                 include_entities=include_entities,
@@ -990,12 +1353,9 @@ def register(mcp: FastMCP):
                 include_skills=include_skills,
                 include_plans=include_plans,
                 include_tasks=include_tasks,
-                limit=max(total_memories, 1),
-                offset=0,
                 project_ids=project_ids,
                 sort_by=sort_by,
                 sort_order=sort_order,
-                cross_page_edges=True,
             )
             return JSONResponse(_compact_graph_response(
                 all_nodes, all_edges, total_memory_count, max_nodes,

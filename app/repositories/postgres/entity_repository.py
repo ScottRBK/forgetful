@@ -18,6 +18,7 @@ from app.models.entity_models import (
     EntityType,
     EntityUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
 from app.repositories.postgres.postgres_tables import (
     EntitiesTable,
@@ -284,6 +285,24 @@ class PostgresEntityRepository:
                 },
             )
             raise
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int = 10000,
+        offset: int = 0,
+    ) -> list[GraphProjectionEntry]:
+        """Narrow entity rows (id, name) for the compact projection."""
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(EntitiesTable.id, EntitiesTable.name)
+                .where(EntitiesTable.user_id == user_id)
+                .order_by(EntitiesTable.created_at.desc(), EntitiesTable.id.desc())
+                .offset(offset)
+                .limit(limit),
+            )).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows]
 
     async def search_entities(
         self,
