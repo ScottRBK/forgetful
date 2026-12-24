@@ -1,10 +1,33 @@
 """Pydantic models for graph visualization and subgraph traversal.
 
-Used by the /api/v1/graph/subgraph endpoint.
+Used by the /api/v1/graph/subgraph endpoint and by the narrow
+projection queries behind the compact graph response.
 """
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class GraphProjectionEntry(BaseModel):
+    """One node row selected for the compact graph projection.
+
+    Only the columns the compact payload ships are present: identity,
+    label, the painted/projected ``data`` fields (``importance``,
+    ``project_id``, ``plan_id``) and, for memories, the relation id
+    lists the edge builders need as endpoints. Everything else (full
+    content, embeddings, tags, timestamps) is never selected.
+    """
+
+    id: int
+    label: str
+    importance: int | None = None
+    project_id: int | None = None
+    plan_id: int | None = None
+    project_ids: list[int] = Field(default_factory=list)
+    document_ids: list[int] = Field(default_factory=list)
+    code_artifact_ids: list[int] = Field(default_factory=list)
+    file_ids: list[int] = Field(default_factory=list)
+    skill_ids: list[int] = Field(default_factory=list)
 
 
 class SubgraphNode(BaseModel):

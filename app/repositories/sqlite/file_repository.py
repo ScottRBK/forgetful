@@ -15,6 +15,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.sqlite.project_reference import ensure_project_owned
 from app.repositories.sqlite.resource_rows import build_file_row, file_model
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
@@ -227,6 +228,33 @@ class SqliteFileRepository:
             )
             result = await session.execute(stmt)
             return [FileSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow file rows (id, filename, project_id) for compact."""
+        from sqlalchemy import func
+
+        conditions = [FilesTable.user_id == str(user_id)]
+        if project_id is not None:
+            conditions.append(FilesTable.project_id == project_id)
+        stmt = (
+            select(FilesTable.id, FilesTable.filename, FilesTable.project_id)
+            .where(*conditions)
+            .order_by(FilesTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(FilesTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows], total or 0
 
     async def list_titles_by_ids(
             self,

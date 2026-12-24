@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -172,6 +173,25 @@ class MemoryRepository(Protocol):
         Returns:
             Tuple of (memories, total_count) where total_count is
             the count BEFORE limit/offset applied (for pagination)
+        """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection.
+
+        Selects only id, title and importance plus relation id lists,
+        with the same user, obsolete and project predicates and the
+        same ordering as ``list_memories``. ``limit=None`` returns
+        every matching memory. Returns (entries, total_count).
         """
         ...
 

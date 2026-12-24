@@ -6,6 +6,7 @@ Concrete implementations must provide all methods defined here.
 from typing import Protocol
 from uuid import UUID
 
+from app.models.graph_models import GraphProjectionEntry
 from app.models.skill_bundle_models import (
     CreatedSkillBundle,
     PreparedBundleResource,
@@ -98,6 +99,20 @@ class SkillRepository(Protocol):
             List of SkillSummary (lightweight, excludes full content)
             Sorted by creation date (newest first)
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow skill rows (id, name, project_id, importance) for the compact
+        projection. Same user/project predicates and created_at-desc
+        ordering as ``list_skills``. ``limit=None`` returns every
+        matching skill. Returns (entries, total_count)."""
         ...
 
     async def list_skills_page(

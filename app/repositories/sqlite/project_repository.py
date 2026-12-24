@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config.logging_config import logging
 from app.exceptions import NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.project_models import (
     Project,
     ProjectCreate,
@@ -122,6 +123,30 @@ class SqliteProjectRepository:
             )
 
             return projects
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow project rows (id, name) for the compact projection."""
+        from sqlalchemy import func
+
+        conditions = [ProjectsTable.user_id == str(user_id)]
+        stmt = (
+            select(ProjectsTable.id, ProjectsTable.name)
+            .where(*conditions)
+            .order_by(ProjectsTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(ProjectsTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows], total or 0
 
     async def list_projects_page(
         self,

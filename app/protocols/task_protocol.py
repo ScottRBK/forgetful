@@ -1,6 +1,7 @@
 from typing import Protocol
 from uuid import UUID
 
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Criterion,
     CriterionCreate,
@@ -60,6 +61,20 @@ class TaskRepository(Protocol):
 
         Ids that are missing or owned by another user are omitted.
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        plan_ids: list[int] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow task rows (id, title, plan_id) for the compact
+        projection. Same user/plan predicate and created_at-asc
+        ordering as ``list_tasks_for_user``. ``limit=None`` returns
+        every matching task. Returns (entries, total_count)."""
         ...
 
     async def list_tasks_for_user(

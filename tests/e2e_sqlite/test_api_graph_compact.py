@@ -286,3 +286,28 @@ async def test_compact_honours_collection_bounds_and_project_scope(
     assert meta["truncated"] is True
     assert meta["sampled"] is False
     assert meta["has_more"] is True
+
+
+async def test_compact_matches_default_sets(http_client):
+    """The narrow compact assembly returns the same node and edge sets
+    as the default paginated assembly for the same corpus (single
+    page covering every memory), with compact totals matching the
+    default per-type counts."""
+    await _project(http_client, "Parity Project")
+    mem1 = await _memory(http_client, "Parity Memory One", importance=9)
+    mem2 = await _memory(http_client, "Parity Memory Two", importance=4)
+    await http_client.post(f"/api/v1/memories/{mem1}/links", json={"related_ids": [mem2]})
+    ent1 = await _entity(http_client, "Parity Entity One")
+    await http_client.post(f"/api/v1/entities/{ent1}/memories", json={"memory_id": mem1})
+
+    types = "memory,entity,project"
+    default = await http_client.get(f"/api/v1/graph?node_types={types}&limit=100")
+    compact = await http_client.get(f"/api/v1/graph?projection=compact&node_types={types}")
+    assert default.status_code == 200, default.text
+    assert compact.status_code == 200, compact.text
+    d, c = default.json(), compact.json()
+    assert {n["id"] for n in c["nodes"]} == {n["id"] for n in d["nodes"]}
+    assert {e["id"] for e in c["edges"]} == {e["id"] for e in d["edges"]}
+    assert c["meta"]["totals"]["memory"] == d["meta"]["memory_count"]
+    assert c["meta"]["totals"]["entity"] == d["meta"]["entity_count"]
+    assert c["meta"]["totals"]["project"] == d["meta"]["project_count"]

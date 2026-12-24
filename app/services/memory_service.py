@@ -16,6 +16,7 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import InvalidStateTransitionError, NotFoundError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     LinkedMemory,
     Memory,
@@ -698,6 +699,26 @@ class MemoryService:
             user_id=user_id,
             memory_ids=memory_ids,
             project_ids=project_ids,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection."""
+        return await self.memory_repo.list_graph_entries(
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+            project_ids=project_ids,
+            sort_by=sort_by,
+            sort_order=sort_order,
         )
 
     async def list_titles_by_ids(

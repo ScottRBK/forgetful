@@ -31,6 +31,7 @@ from app.models.entity_models import (
     EntityType,
     EntityUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.write_plugin_models import (
     EntityDeletedRequest,
     EntityDeleteResult,
@@ -326,6 +327,18 @@ class EntityService:
             )
 
         return entities, total
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow entity rows for the compact graph projection."""
+        return await self.entity_repo.list_graph_entries(
+            user_id=user_id, limit=limit, offset=offset,
+        )
 
     async def search_entities(
         self,

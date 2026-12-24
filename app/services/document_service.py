@@ -25,6 +25,7 @@ from app.models.document_models import (
     DocumentTitleEntry,
     DocumentUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.write_plugin_models import (
     DocumentDeletedRequest,
     DocumentDeleteResult,
@@ -379,6 +380,19 @@ class DocumentService:
         return await self.document_repo.list_titles_by_ids(
             user_id=user_id,
             document_ids=document_ids,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow document rows for the compact graph projection."""
+        return await self.document_repo.list_graph_entries(
+            user_id=user_id, project_id=project_id, limit=limit, offset=offset,
         )
 
     async def update_document(

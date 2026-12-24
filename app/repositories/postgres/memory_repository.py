@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased, selectinload
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -29,7 +30,11 @@ from app.repositories.postgres.postgres_tables import (
     MemoryTable,
     ProjectsTable,
     SkillsTable,
+    memory_code_artifact_association,
+    memory_document_association,
+    memory_file_association,
     memory_project_association,
+    memory_skill_association,
 )
 from app.utils.embedding_helpers import (
     build_contextual_query,
@@ -2284,6 +2289,84 @@ class PostgresMemoryRepository:
             })
 
             return nodes, truncated
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection.
+
+        Selects only id, title and importance (never content or the
+        embedding vector) in one paged query with the same user,
+        obsolete and project predicates and ordering as
+        ``list_memories``, then relation ids in bulk per association
+        table. ``limit=None`` returns every matching memory.
+        """
+        from sqlalchemy import func
+
+        conditions = [
+            MemoryTable.user_id == user_id,
+            MemoryTable.is_obsolete.is_(False),
+        ]
+        if project_ids:
+            conditions.append(
+                select(memory_project_association.c.memory_id).where(
+                    memory_project_association.c.memory_id == MemoryTable.id,
+                    memory_project_association.c.project_id.in_(project_ids),
+                ).exists(),
+            )
+        sort_column_map = {
+            "created_at": MemoryTable.created_at,
+            "updated_at": MemoryTable.updated_at,
+            "importance": MemoryTable.importance,
+        }
+        sort_column = sort_column_map.get(sort_by, MemoryTable.created_at)
+        order = sort_column.desc() if sort_order == "desc" else sort_column.asc()
+        id_tiebreak = MemoryTable.id.desc() if sort_order == "desc" else MemoryTable.id.asc()
+        if sort_by == "importance":
+            ordering = [order, MemoryTable.created_at.desc(), MemoryTable.id.desc()]
+        else:
+            ordering = [order, id_tiebreak]
+        stmt = (
+            select(MemoryTable.id, MemoryTable.title, MemoryTable.importance)
+            .where(*conditions)
+            .order_by(*ordering)
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(MemoryTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+            entries = [
+                GraphProjectionEntry(id=row[0], label=row[1], importance=row[2])
+                for row in rows
+            ]
+            if entries:
+                ids = [entry.id for entry in entries]
+                by_id = {entry.id: entry for entry in entries}
+                for assoc, attr in (
+                    (memory_project_association, "project_ids"),
+                    (memory_document_association, "document_ids"),
+                    (memory_code_artifact_association, "code_artifact_ids"),
+                    (memory_file_association, "file_ids"),
+                    (memory_skill_association, "skill_ids"),
+                ):
+                    target = [c for c in assoc.c if c.name != "memory_id"][0]
+                    rel_rows = (await session.execute(
+                        select(assoc.c.memory_id, target)
+                        .where(assoc.c.memory_id.in_(ids))
+                        .order_by(assoc.c.memory_id, target),
+                    )).all()
+                    for memory_id, target_id in rel_rows:
+                        getattr(by_id[memory_id], attr).append(target_id)
+        return entries, total or 0
 
     async def list_titles_by_ids(
             self,

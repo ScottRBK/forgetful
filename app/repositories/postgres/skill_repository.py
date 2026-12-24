@@ -10,6 +10,7 @@ from app.config.logging_config import logging
 from app.exceptions import NotFoundError
 from app.models.code_artifact_models import CodeArtifact
 from app.models.document_models import Document
+from app.models.graph_models import GraphProjectionEntry
 from app.models.skill_bundle_models import (
     CreatedBundleResource,
     CreatedSkillBundle,
@@ -241,6 +242,33 @@ class PostgresSkillRepository:
                 },
             )
             raise
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow skill rows (id, name, project_id, importance) for compact."""
+        from sqlalchemy import func
+
+        conditions = [SkillsTable.user_id == user_id]
+        if project_id is not None:
+            conditions.append(SkillsTable.project_id == project_id)
+        stmt = (
+            select(SkillsTable.id, SkillsTable.name, SkillsTable.project_id, SkillsTable.importance)
+            .where(*conditions)
+            .order_by(SkillsTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(SkillsTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2], importance=r[3]) for r in rows], total or 0
 
     async def list_skills_page(
         self,

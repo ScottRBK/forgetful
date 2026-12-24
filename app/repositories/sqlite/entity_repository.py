@@ -18,6 +18,7 @@ from app.models.entity_models import (
     EntityType,
     EntityUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
 from app.repositories.sqlite.sqlite_tables import (
     EntitiesTable,
@@ -279,6 +280,30 @@ class SqliteEntityRepository:
                 },
             )
             raise
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow entity rows (id, name) for the compact projection."""
+        from sqlalchemy import func
+
+        conditions = [EntitiesTable.user_id == str(user_id)]
+        stmt = (
+            select(EntitiesTable.id, EntitiesTable.name)
+            .where(*conditions)
+            .order_by(EntitiesTable.created_at.desc(), EntitiesTable.id.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(EntitiesTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows], total or 0
 
     async def search_entities(
         self,
