@@ -1424,7 +1424,7 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
 | `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
-| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when `obsolete` is absent |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when `obsolete` is absent. Applies to the compact projection too |
 | `projection` | string | - | Opt in to `compact`: one bounded whole-graph response (see below). Any other value returns 400 |
 | `max_nodes` | int | 10000 | Compact mode only: bound on returned nodes, clamped to 100000. Minimum 1 |
 
@@ -1640,7 +1640,9 @@ endpoints land on different pages.
 Opt-in alternative for canvas clients that paint the whole graph: one bounded request returns
 the whole graph once, instead of a paginated walk in which every non-memory collection repeats
 on every page. Node `data` keeps only the fields clients paint or scope by (`importance`,
-`project_id`, `plan_id`, each only when present); edges keep `id`/`source`/`target`/`type`,
+`project_id`, `plan_id`, `is_obsolete`, `obsolete_reason`, `obsoleted_at`, `superseded_by`,
+and entity `project_ids`, each only when present, with `is_obsolete` always present on
+memory nodes); edges keep `id`/`source`/`target`/`type`,
 plus `data.relationship_type` on `entity_relationship` edges. `limit`/`offset` paging does not
 apply in this mode. `meta.projection` is `"compact"`, `meta.totals` gives whole-collection
 counts per node type, and `meta.nodes_total`/`meta.edges_total` give graph-wide totals.

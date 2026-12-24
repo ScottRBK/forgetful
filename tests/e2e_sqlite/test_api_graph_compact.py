@@ -6,6 +6,7 @@ the bound bites, a sampled flag with per-type totals.
 """
 import pytest
 
+from app.config.settings import settings
 from app.routes.api.graph import _sample_graph_nodes
 
 
@@ -93,9 +94,13 @@ async def test_compact_shape_and_meta(http_client):
 
     by_id = {n["id"]: n for n in data["nodes"]}
     # Painted/scope fields survive; detail-panel fields do not.
-    assert by_id[f"memory_{mem1}"]["data"] == {"importance": 8}
-    assert by_id[f"memory_{mem2}"]["data"] == {"importance": 3}
-    assert by_id[f"entity_{ent1}"]["data"] == {}
+    for mem_id, importance in ((mem1, 8), (mem2, 3)):
+        mdata = by_id[f"memory_{mem_id}"]["data"]
+        assert mdata["importance"] == importance
+        assert mdata["is_obsolete"] is False
+        assert mdata["project_ids"] == []
+        assert mdata["updated_at"]
+    assert by_id[f"entity_{ent1}"]["data"] == {"project_ids": []}
     assert by_id[f"entity_{ent1}"]["label"] == "Compact Entity One"
     assert by_id[f"plan_{plan_id}"]["data"] == {"project_id": project_id}
     assert by_id[f"task_{task_id}"]["data"] == {"plan_id": plan_id}
@@ -233,3 +238,248 @@ def test_sampler_noop_under_cap():
     assert kept == nodes
     assert kept_edges == []
     assert sampled is False
+
+
+async def _document(http_client, title, project_id):
+    resp = await http_client.post("/api/v1/documents", json={
+        "title": title,
+        "description": f"Document {title}",
+        "content": f"Content of {title}",
+        "document_type": "markdown",
+        "tags": ["compact-test"],
+        "project_id": project_id,
+    })
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_compact_project_scope_covers_every_collection(http_client):
+    """Project scoping on the compact path covers every project-owned
+    collection, not just memories, and collection_limits totals are
+    the scoped totals."""
+    project_a = await _project(http_client, "ScopeAll Project A")
+    project_b = await _project(http_client, "ScopeAll Project B")
+    png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGA"
+           "WjR9RAU/0gAAAABJRU5ErkJggg==")
+
+    async def seed(project_id, tag):
+        ids = {}
+        ids["memory"] = await _memory(
+            http_client, f"ScopeAll Memory {tag}", project_ids=[project_id],
+        )
+        ids["document"] = await _document(http_client, f"ScopeAll Doc {tag}", project_id)
+        resp = await http_client.post("/api/v1/code-artifacts", json={
+            "title": f"ScopeAll Artifact {tag}", "description": "d", "code": "x = 1",
+            "language": "python", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["code_artifact"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/files", json={
+            "filename": f"scopeall-{tag}.png", "description": "d", "data": png,
+            "mime_type": "image/png", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["file"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/skills", json={
+            "name": f"scopeall-skill-{tag}", "description": "d",
+            "content": "# steps", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["skill"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/plans", json={
+            "title": f"ScopeAll Plan {tag}", "project_id": project_id, "goal": "g",
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["plan"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/tasks", json={
+            "title": f"ScopeAll Task {tag}", "plan_id": ids["plan"],
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["task"] = resp.json()["id"]
+        return ids
+
+    keep = await seed(project_a, "a")
+    await seed(project_b, "b")
+
+    response = await http_client.get(
+        f"/api/v1/graph?projection=compact&project_id={project_a}"
+        "&node_types=memory,document,code_artifact,file,skill,plan,task",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    for node_type, expected_id in keep.items():
+        returned = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in data["nodes"] if n["type"] == node_type
+        }
+        assert returned == {expected_id}, (node_type, returned)
+        assert data["meta"]["collection_limits"]["totals"][node_type] == 1
+        assert data["meta"]["totals"][node_type] == 1
+    assert data["meta"]["collection_limits"]["truncated"] is False
+    assert data["meta"]["truncated"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_compact_honours_collection_bounds_and_project_scope(
+    http_client, monkeypatch,
+):
+    """Bounds x projection: a corpus larger than GRAPH_COLLECTION_LIMIT
+    must come back truncated in meta (not silently), scoped to the
+    project, and never above the per-type bound even with a generous
+    max_nodes."""
+    monkeypatch.setattr(settings, "GRAPH_COLLECTION_LIMIT", 5)
+    project_a = await _project(http_client, "Bounds Project A")
+    project_b = await _project(http_client, "Bounds Project B")
+    docs_a = [await _document(http_client, f"Bounds Doc A{i}", project_a)
+              for i in range(9)]
+    await _document(http_client, "Bounds Doc B0", project_b)
+
+    response = await http_client.get(
+        f"/api/v1/graph?projection=compact&project_id={project_a}"
+        "&node_types=document,project&max_nodes=1000",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    meta = data["meta"]
+    returned_docs = [n for n in data["nodes"] if n["type"] == "document"]
+    # Per-type bound honoured despite the generous max_nodes.
+    assert len(returned_docs) == 5
+    assert len(data["nodes"]) <= 1000
+    assert {int(n["id"].split("_", 1)[1]) for n in returned_docs} <= set(docs_a)
+    # Truncation reported honestly, with the true scoped total.
+    assert meta["collection_limits"]["mode"] == "bounded"
+    assert meta["collection_limits"]["limit_per_type"] == 5
+    assert meta["collection_limits"]["truncated"] is True
+    assert meta["collection_limits"]["truncated_types"] == ["document"]
+    assert meta["collection_limits"]["totals"]["document"] == 9
+    assert meta["totals"]["document"] == 9
+    assert meta["truncated"] is True
+    assert meta["sampled"] is False
+    assert meta["has_more"] is True
+
+
+async def test_compact_matches_default_sets(http_client):
+    """The narrow compact assembly returns the same node and edge sets
+    as the default paginated assembly for the same corpus (single
+    page covering every memory), with compact totals matching the
+    default per-type counts."""
+    await _project(http_client, "Parity Project")
+    mem1 = await _memory(http_client, "Parity Memory One", importance=9)
+    mem2 = await _memory(http_client, "Parity Memory Two", importance=4)
+    await http_client.post(f"/api/v1/memories/{mem1}/links", json={"related_ids": [mem2]})
+    ent1 = await _entity(http_client, "Parity Entity One")
+    await http_client.post(f"/api/v1/entities/{ent1}/memories", json={"memory_id": mem1})
+
+    types = "memory,entity,project"
+    default = await http_client.get(f"/api/v1/graph?node_types={types}&limit=100")
+    compact = await http_client.get(f"/api/v1/graph?projection=compact&node_types={types}")
+    assert default.status_code == 200, default.text
+    assert compact.status_code == 200, compact.text
+    d, c = default.json(), compact.json()
+    assert {n["id"] for n in c["nodes"]} == {n["id"] for n in d["nodes"]}
+    assert {e["id"] for e in c["edges"]} == {e["id"] for e in d["edges"]}
+    assert c["meta"]["totals"]["memory"] == d["meta"]["memory_count"]
+    assert c["meta"]["totals"]["entity"] == d["meta"]["entity_count"]
+    assert c["meta"]["totals"]["project"] == d["meta"]["project_count"]
+
+
+@pytest.mark.asyncio
+async def test_obsolete_filter_modes(http_client):
+    """obsolete=active|all|obsolete applies on both graph paths, the
+    legacy include_obsolete=true maps to all, and a bad value is 400."""
+    active = await _memory(http_client, "Filter Active Memory")
+    gone = await _memory(http_client, "Filter Obsolete Memory")
+    resp = await http_client.request(
+        "DELETE", f"/api/v1/memories/{gone}", json={"reason": "superseded by newer"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    modes = [
+        ("", {active}),
+        ("&obsolete=active", {active}),
+        ("&obsolete=all", {active, gone}),
+        ("&obsolete=obsolete", {gone}),
+        ("&include_obsolete=true", {active, gone}),
+    ]
+    for prefix in ("/api/v1/graph?projection=compact&", "/api/v1/graph?"):
+        for suffix, expected in modes:
+            r = await http_client.get(f"{prefix}node_types=memory{suffix}")
+            assert r.status_code == 200, (prefix, suffix, r.text)
+            ids = {n["id"] for n in r.json()["nodes"]}
+            assert ids == {f"memory_{i}" for i in expected}, (prefix, suffix, ids)
+
+    for prefix in ("/api/v1/graph?projection=compact&", "/api/v1/graph?"):
+        r = await http_client.get(f"{prefix}node_types=memory&obsolete=all")
+        node = next(n for n in r.json()["nodes"] if n["id"] == f"memory_{gone}")
+        assert node["data"]["is_obsolete"] is True
+        assert node["data"]["obsolete_reason"] == "superseded by newer"
+        assert node["data"]["obsoleted_at"]
+        bad = await http_client.get(f"{prefix}node_types=memory&obsolete=bogus")
+        assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_subgraph_obsolete_filter_modes(http_client):
+    """Both subgraph endpoints filter obsolete neighbours/traversal by
+    the same obsolete modes; the explicit centre node is always
+    returned, and an invalid value is 400."""
+    center = await _memory(http_client, "Subgraph Center Memory")
+    gone = await _memory(http_client, "Subgraph Obsolete Memory")
+    other = await _memory(http_client, "Subgraph Active Neighbour")
+    await http_client.post(
+        f"/api/v1/memories/{center}/links", json={"related_ids": [gone, other]},
+    )
+    resp = await http_client.request(
+        "DELETE", f"/api/v1/memories/{gone}", json={"reason": "superseded"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    cases = [
+        ("", {center, other}),
+        ("&obsolete=active", {center, other}),
+        ("&obsolete=all", {center, other, gone}),
+        ("&obsolete=obsolete", {center, gone}),
+        ("&include_obsolete=true", {center, other, gone}),
+    ]
+    for suffix, expected in cases:
+        r = await http_client.get(f"/api/v1/graph/memory/{center}?depth=1{suffix}")
+        assert r.status_code == 200, (suffix, r.text)
+        ids = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in r.json()["nodes"] if n["type"] == "memory"
+        }
+        assert ids == expected, suffix
+    bad = await http_client.get(f"/api/v1/graph/memory/{center}?obsolete=bogus")
+    assert bad.status_code == 400
+
+    for suffix, expected in cases:
+        r = await http_client.get(
+            f"/api/v1/graph/subgraph?node_id=memory_{center}&depth=1"
+            f"&node_types=memory{suffix}",
+        )
+        assert r.status_code == 200, (suffix, r.text)
+        ids = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in r.json()["nodes"] if n["type"] == "memory"
+        }
+        assert ids == expected, suffix
+    bad = await http_client.get(
+        f"/api/v1/graph/subgraph?node_id=memory_{center}&obsolete=bogus",
+    )
+    assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_paginated_memory_node_fields(http_client):
+    """Paginated memory nodes carry updated_at and project scope fields
+    alongside the obsolete fields."""
+    project_id = await _project(http_client, "Fields Project")
+    mem = await _memory(http_client, "Fields Memory", project_ids=[project_id])
+    r = await http_client.get("/api/v1/graph?node_types=memory")
+    assert r.status_code == 200, r.text
+    node = next(n for n in r.json()["nodes"] if n["id"] == f"memory_{mem}")
+    assert node["data"]["updated_at"]
+    assert node["data"]["project_ids"] == [project_id]
+    assert node["data"]["is_obsolete"] is False
