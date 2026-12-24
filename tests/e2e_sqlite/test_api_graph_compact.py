@@ -250,6 +250,74 @@ async def _document(http_client, title, project_id):
 
 
 @pytest.mark.asyncio
+async def test_compact_project_scope_covers_every_collection(http_client):
+    """Project scoping on the compact path covers every project-owned
+    collection, not just memories, and collection_limits totals are
+    the scoped totals."""
+    project_a = await _project(http_client, "ScopeAll Project A")
+    project_b = await _project(http_client, "ScopeAll Project B")
+    png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGA"
+           "WjR9RAU/0gAAAABJRU5ErkJggg==")
+
+    async def seed(project_id, tag):
+        ids = {}
+        ids["memory"] = await _memory(
+            http_client, f"ScopeAll Memory {tag}", project_ids=[project_id],
+        )
+        ids["document"] = await _document(http_client, f"ScopeAll Doc {tag}", project_id)
+        resp = await http_client.post("/api/v1/code-artifacts", json={
+            "title": f"ScopeAll Artifact {tag}", "description": "d", "code": "x = 1",
+            "language": "python", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["code_artifact"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/files", json={
+            "filename": f"scopeall-{tag}.png", "description": "d", "data": png,
+            "mime_type": "image/png", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["file"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/skills", json={
+            "name": f"scopeall-skill-{tag}", "description": "d",
+            "content": "# steps", "project_id": project_id,
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["skill"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/plans", json={
+            "title": f"ScopeAll Plan {tag}", "project_id": project_id, "goal": "g",
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["plan"] = resp.json()["id"]
+        resp = await http_client.post("/api/v1/tasks", json={
+            "title": f"ScopeAll Task {tag}", "plan_id": ids["plan"],
+        })
+        assert resp.status_code in (200, 201), resp.text
+        ids["task"] = resp.json()["id"]
+        return ids
+
+    keep = await seed(project_a, "a")
+    await seed(project_b, "b")
+
+    response = await http_client.get(
+        f"/api/v1/graph?projection=compact&project_id={project_a}"
+        "&node_types=memory,document,code_artifact,file,skill,plan,task",
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    for node_type, expected_id in keep.items():
+        returned = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in data["nodes"] if n["type"] == node_type
+        }
+        assert returned == {expected_id}, (node_type, returned)
+        assert data["meta"]["collection_limits"]["totals"][node_type] == 1
+        assert data["meta"]["totals"][node_type] == 1
+    assert data["meta"]["collection_limits"]["truncated"] is False
+    assert data["meta"]["truncated"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_compact_honours_collection_bounds_and_project_scope(
     http_client, monkeypatch,
 ):
