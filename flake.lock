@@ -52,11 +52,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798072010,
-        "narHash": "sha256-TMUMtd+cYe38R0u89bON+RbnQpHq2qnuAVyhhr9Ue6Q=",
+        "lastModified": 1798125444,
+        "narHash": "sha256-wRAffPU+kMvHiYvgYPLsCUJu0Y+BRomXnCmtMYTlAko=",
         "owner": "twstagg",
         "repo": "forgetful-ui",
-        "rev": "339b4793360e0c2a7f145e2b85ec6180ffee4128",
+        "rev": "8d7101f94c50f43ebd83e0e8cd2ccd7b61b2931c",
         "type": "github"
       },
       "original": {
