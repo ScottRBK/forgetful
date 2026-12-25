@@ -968,7 +968,6 @@ def register(mcp: FastMCP):
         scoped_project_id: int | None,
         sort_by: str,
         sort_order: str,
-        cross_page_edges: bool,
         collection_mode: str = "bounded",
         collection_limit: int | None = None,
         include_obsolete: bool = False,
