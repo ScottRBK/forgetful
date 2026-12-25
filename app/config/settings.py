@@ -262,6 +262,7 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSIONS: int = 384
     EMBEDDING_MAX_CONCURRENCY: int = Field(default=1, ge=1)  # FastEmbed workers / OpenAI and Azure HTTP connections per process
     EMBEDDING_ONNX_PROVIDERS: str = ""  # FastEmbed only; comma-separated ONNX Runtime providers, empty = default
+    EMBEDDING_QUERY_INSTRUCTION: str = ""  # Query-side template containing {query}; empty disables it
 
     # AZURE EMBEDDING PROVIDER CONFIG
     AZURE_ENDPOINT: str = ""
@@ -312,6 +313,15 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_onnx_providers(cls, value: str) -> str:
         parse_onnx_providers(value)
+        return value
+
+    @field_validator("EMBEDDING_QUERY_INSTRUCTION")
+    @classmethod
+    def _validate_embedding_query_instruction(cls, value: str) -> str:
+        if value and "{query}" not in value:
+            raise ValueError(
+                "EMBEDDING_QUERY_INSTRUCTION must contain the {query} placeholder",
+            )
         return value
 
     @property
