@@ -28,6 +28,7 @@ class GraphProjectionEntry(BaseModel):
     obsolete_reason: str | None = None
     obsoleted_at: datetime | None = None
     superseded_by: int | None = None
+    updated_at: datetime | None = None
     project_ids: list[int] = Field(default_factory=list)
     document_ids: list[int] = Field(default_factory=list)
     code_artifact_ids: list[int] = Field(default_factory=list)

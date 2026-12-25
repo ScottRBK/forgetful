@@ -491,6 +491,10 @@ Semantic search across memories.
 `query_context` is optional. Supplying it extends the rerank query to
 `query: <query>, context: <query_context>`; omitting it reranks the query alone.
 
+`obsolete` is optional: `active` (default, not obsolete), `all`, or `obsolete` only,
+for primary results and linked neighbors alike; any other value returns 400. The
+legacy `include_obsolete: true` maps to `all` when `obsolete` is absent.
+
 **Response:**
 ```json
 {
@@ -1675,6 +1679,7 @@ This is the recommended endpoint for graph visualization with depth-limited trav
 | `depth` | int | 2 | Traversal depth (1-3, clamped) |
 | `node_types` | string | all enabled types | Comma-separated list of types to traverse (same 9 types and flags as above) |
 | `max_nodes` | int | 200 | Maximum nodes to return; clamped to `MAX_GRAPH_LIMIT` (default 2000) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for memory traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre node itself is always returned when it exists |
 
 **Response:**
 ```json
@@ -1746,6 +1751,7 @@ Get subgraph centered on a specific memory.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `depth` | int | 1 | Link traversal depth (1-3) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for linked memories reached during traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre memory itself is always returned |
 
 **Response:**
 ```json

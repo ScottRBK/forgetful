@@ -6,7 +6,7 @@ callables, ensuring user context is properly extracted and preserved.
 
 import math
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
@@ -308,6 +308,8 @@ class MemoryToolAdapters:
         importance_threshold: int | None = None,
         project_ids: list[int] | None = None,
         strict_project_filter: bool = False,
+        obsolete: Literal["active", "all", "obsolete"] | None = None,
+        include_obsolete: bool = False,
         response_format: QueryMemoryResponseFormat = "full",
     ) -> MemoryQueryResult | MemoryQueryCompactResult:
         """Adapter for query_memory tool"""
@@ -350,6 +352,8 @@ class MemoryToolAdapters:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 strict_project_filter=strict_project_filter,
+                obsolete=obsolete,
+                include_obsolete=include_obsolete,
             ),
         )
 

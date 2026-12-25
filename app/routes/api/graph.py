@@ -32,6 +32,7 @@ GRAPH_NODE_TYPES = (
 _COMPACT_NODE_DATA_FIELDS = (
     "importance", "project_id", "plan_id", "is_obsolete",
     "obsolete_reason", "obsoleted_at", "superseded_by", "project_ids",
+    "updated_at",
 )
 
 COMPACT_MAX_NODES_CAP = 100_000
@@ -239,6 +240,25 @@ def register(mcp: FastMCP):
                 available.discard(node_type)
         return available
 
+    def _parse_obsolete_filter(params):
+        """Shared obsolete filter parsing for the subgraph routes.
+
+        Returns (include_obsolete, obsolete_only), or a 400 response
+        for an invalid value. Legacy include_obsolete=true maps to
+        "all" when the explicit parameter is absent.
+        """
+        obsolete_filter = params.get("obsolete")
+        if obsolete_filter is not None and obsolete_filter not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {obsolete_filter}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+        if obsolete_filter is None:
+            obsolete_filter = (
+                "all" if params.get("include_obsolete", "false").lower() == "true" else "active"
+            )
+        return obsolete_filter in ("all", "obsolete"), obsolete_filter == "obsolete"
+
     async def _assemble_graph_page(
         user,
         *,
@@ -345,6 +365,7 @@ def register(mcp: FastMCP):
                         "importance": memory.importance,
                         "tags": memory.tags,
                         "created_at": memory.created_at.isoformat() if memory.created_at else None,
+                        "updated_at": memory.updated_at.isoformat() if memory.updated_at else None,
                         "is_obsolete": memory.is_obsolete,
                         "obsolete_reason": memory.obsolete_reason,
                         "obsoleted_at": memory.obsoleted_at.isoformat() if memory.obsoleted_at else None,
@@ -1049,6 +1070,8 @@ def register(mcp: FastMCP):
                     data["obsoleted_at"] = entry.obsoleted_at.isoformat()
                 if entry.superseded_by is not None:
                     data["superseded_by"] = entry.superseded_by
+                if entry.updated_at is not None:
+                    data["updated_at"] = entry.updated_at.isoformat()
                 nodes.append({
                     "id": f"memory_{entry.id}",
                     "type": "memory",
@@ -1773,6 +1796,11 @@ def register(mcp: FastMCP):
                 status_code=400,
             )
 
+        obsolete_parsed = _parse_obsolete_filter(params)
+        if isinstance(obsolete_parsed, JSONResponse):
+            return obsolete_parsed
+        include_obsolete, obsolete_only = obsolete_parsed
+
         # Get center memory
         try:
             center_memory = await mcp.memory_service.get_memory(
@@ -1802,6 +1830,12 @@ def register(mcp: FastMCP):
                     "importance": memory.importance,
                     "tags": memory.tags,
                     "created_at": memory.created_at.isoformat() if memory.created_at else None,
+                    "updated_at": memory.updated_at.isoformat() if memory.updated_at else None,
+                    "project_ids": list(memory.project_ids or []),
+                    "is_obsolete": memory.is_obsolete,
+                    "obsolete_reason": memory.obsolete_reason,
+                    "obsoleted_at": memory.obsoleted_at.isoformat() if memory.obsoleted_at else None,
+                    "superseded_by": memory.superseded_by,
                 },
             })
 
@@ -1814,6 +1848,10 @@ def register(mcp: FastMCP):
                             memory_id=linked_id,
                         )
                         if linked_memory:
+                            if obsolete_only and not linked_memory.is_obsolete:
+                                continue
+                            if not include_obsolete and linked_memory.is_obsolete:
+                                continue
                             await add_memory_node(linked_memory, level + 1)
 
                             # Add edge
@@ -2017,6 +2055,11 @@ def register(mcp: FastMCP):
             if not node_types:
                 node_types = sorted(available_types)
 
+        obsolete_parsed = _parse_obsolete_filter(params)
+        if isinstance(obsolete_parsed, JSONResponse):
+            return obsolete_parsed
+        include_obsolete, obsolete_only = obsolete_parsed
+
         # Validate max_nodes parameter
         max_nodes_str = params.get("max_nodes", "200")
         try:
@@ -2035,6 +2078,8 @@ def register(mcp: FastMCP):
                 depth=depth,
                 node_types=node_types,
                 max_nodes=max_nodes,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
         except ValueError as e:
             # Invalid node_id format

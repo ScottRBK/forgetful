@@ -94,8 +94,12 @@ async def test_compact_shape_and_meta(http_client):
 
     by_id = {n["id"]: n for n in data["nodes"]}
     # Painted/scope fields survive; detail-panel fields do not.
-    assert by_id[f"memory_{mem1}"]["data"] == {"importance": 8, "is_obsolete": False, "project_ids": []}
-    assert by_id[f"memory_{mem2}"]["data"] == {"importance": 3, "is_obsolete": False, "project_ids": []}
+    for mem_id, importance in ((mem1, 8), (mem2, 3)):
+        mdata = by_id[f"memory_{mem_id}"]["data"]
+        assert mdata["importance"] == importance
+        assert mdata["is_obsolete"] is False
+        assert mdata["project_ids"] == []
+        assert mdata["updated_at"]
     assert by_id[f"entity_{ent1}"]["data"] == {"project_ids": []}
     assert by_id[f"entity_{ent1}"]["label"] == "Compact Entity One"
     assert by_id[f"plan_{plan_id}"]["data"] == {"project_id": project_id}
@@ -414,3 +418,68 @@ async def test_obsolete_filter_modes(http_client):
         assert node["data"]["obsoleted_at"]
         bad = await http_client.get(f"{prefix}node_types=memory&obsolete=bogus")
         assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_subgraph_obsolete_filter_modes(http_client):
+    """Both subgraph endpoints filter obsolete neighbours/traversal by
+    the same obsolete modes; the explicit centre node is always
+    returned, and an invalid value is 400."""
+    center = await _memory(http_client, "Subgraph Center Memory")
+    gone = await _memory(http_client, "Subgraph Obsolete Memory")
+    other = await _memory(http_client, "Subgraph Active Neighbour")
+    await http_client.post(
+        f"/api/v1/memories/{center}/links", json={"related_ids": [gone, other]},
+    )
+    resp = await http_client.request(
+        "DELETE", f"/api/v1/memories/{gone}", json={"reason": "superseded"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    cases = [
+        ("", {center, other}),
+        ("&obsolete=active", {center, other}),
+        ("&obsolete=all", {center, other, gone}),
+        ("&obsolete=obsolete", {center, gone}),
+        ("&include_obsolete=true", {center, other, gone}),
+    ]
+    for suffix, expected in cases:
+        r = await http_client.get(f"/api/v1/graph/memory/{center}?depth=1{suffix}")
+        assert r.status_code == 200, (suffix, r.text)
+        ids = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in r.json()["nodes"] if n["type"] == "memory"
+        }
+        assert ids == expected, suffix
+    bad = await http_client.get(f"/api/v1/graph/memory/{center}?obsolete=bogus")
+    assert bad.status_code == 400
+
+    for suffix, expected in cases:
+        r = await http_client.get(
+            f"/api/v1/graph/subgraph?node_id=memory_{center}&depth=1"
+            f"&node_types=memory{suffix}",
+        )
+        assert r.status_code == 200, (suffix, r.text)
+        ids = {
+            int(n["id"].rsplit("_", 1)[1])
+            for n in r.json()["nodes"] if n["type"] == "memory"
+        }
+        assert ids == expected, suffix
+    bad = await http_client.get(
+        f"/api/v1/graph/subgraph?node_id=memory_{center}&obsolete=bogus",
+    )
+    assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_paginated_memory_node_fields(http_client):
+    """Paginated memory nodes carry updated_at and project scope fields
+    alongside the obsolete fields."""
+    project_id = await _project(http_client, "Fields Project")
+    mem = await _memory(http_client, "Fields Memory", project_ids=[project_id])
+    r = await http_client.get("/api/v1/graph?node_types=memory")
+    assert r.status_code == 200, r.text
+    node = next(n for n in r.json()["nodes"] if n["id"] == f"memory_{mem}")
+    assert node["data"]["updated_at"]
+    assert node["data"]["project_ids"] == [project_id]
+    assert node["data"]["is_obsolete"] is False

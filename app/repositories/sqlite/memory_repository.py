@@ -94,6 +94,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Search by vector similarity, then optionally rerank candidates."""
         return [memory for memory, _ in await self.search_scored(
@@ -104,6 +106,8 @@ class SqliteMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def search_scored(
@@ -115,6 +119,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         """Search by vector similarity, then optionally rerank candidates (with scores)."""
         if settings.HYBRID_SEARCH_ENABLED:
@@ -126,6 +132,8 @@ class SqliteMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
 
         if settings.RERANKING_ENABLED:
@@ -140,6 +148,8 @@ class SqliteMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         if not dense_candidates or not settings.RERANKING_ENABLED or len(dense_candidates) <= k:
@@ -182,6 +192,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         query_text = query.strip()
         embeddings = await self._generate_query_embeddings(query_text)
@@ -197,6 +209,8 @@ class SqliteMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         keyword_candidates: list[tuple[Memory, int]] = []
@@ -208,6 +222,8 @@ class SqliteMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
         except SQLAlchemyError as exc:
             logger.warning("keyword leg failed, falling back to dense only", exc_info=exc)
@@ -236,6 +252,8 @@ class SqliteMemoryRepository:
             user_id=user_id,
             embedding_bytes=embedding_bytes,
             ids=pool_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         pool_memories = [memory_by_id[mid] for mid in pool_ids if mid in memory_by_id]
@@ -283,8 +301,14 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> str:
         sql_parts: list[str] = []
+        if obsolete_only:
+            sql_parts.append(" AND m.is_obsolete = 1")
+        elif not include_obsolete:
+            sql_parts.append(" AND m.is_obsolete = 0")
         if importance_threshold:
             sql_parts.append(" AND m.importance >= :importance_threshold")
             params["importance_threshold"] = importance_threshold
@@ -318,6 +342,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, int]]:
         kq = build_keyword_query(query)
         if kq.is_empty:
@@ -335,6 +361,8 @@ class SqliteMemoryRepository:
                 importance_threshold,
                 project_ids,
                 exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             sql_parts = [
                 """
@@ -343,7 +371,6 @@ class SqliteMemoryRepository:
                 JOIN memories m ON m.id = f.rowid
                 WHERE memories_fts MATCH :match
                   AND m.user_id = :user_id
-                  AND m.is_obsolete = 0
                 """,
                 filter_sql,
                 """
@@ -377,6 +404,8 @@ class SqliteMemoryRepository:
         user_id: UUID,
         embedding_bytes: bytes,
         ids: list[int],
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> dict[int, float]:
         if not ids:
             return {}
@@ -387,16 +416,23 @@ class SqliteMemoryRepository:
                 "query_embedding": embedding_bytes,
                 "memory_ids": ids,
             }
-            stmt = text(
+            obsolete_clause = (
+                "AND m.is_obsolete = 1" if obsolete_only
+                else "" if include_obsolete else "AND m.is_obsolete = 0"
+            )
+            sql_parts = [
                 """
                 SELECT m.id, vec_distance_cosine(vm.embedding, :query_embedding) AS distance
                 FROM memories m
                 INNER JOIN vec_memories vm ON m.id = vm.memory_id
                 WHERE m.user_id = :user_id
-                  AND m.is_obsolete = 0
+                """,
+                f"                  {obsolete_clause}\n" if obsolete_clause else "",
+                """
                   AND m.id IN :memory_ids
                 """,
-            ).bindparams(bindparam("memory_ids", expanding=True))
+            ]
+            stmt = text("".join(sql_parts)).bindparams(bindparam("memory_ids", expanding=True))
             result = await session.execute(stmt, params)
             return {row[0]: float(row[1]) for row in result.fetchall()}
 
@@ -408,6 +444,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         async with self.db_adapter.session(user_id) as session:
             params: dict[str, Any] = {
@@ -420,13 +458,15 @@ class SqliteMemoryRepository:
                 importance_threshold,
                 project_ids,
                 exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             sql_parts = [
                 """
                 SELECT m.id, vec_distance_cosine(vm.embedding, :query_embedding) AS distance
                 FROM memories m
                 INNER JOIN vec_memories vm ON m.id = vm.memory_id
-                WHERE m.user_id = :user_id AND m.is_obsolete = 0
+                WHERE m.user_id = :user_id
                 """,
                 filter_sql,
                 """
@@ -466,6 +506,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         return [memory for memory, _ in await self.semantic_search_scored(
             user_id=user_id,
@@ -474,6 +516,8 @@ class SqliteMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def semantic_search_scored(
@@ -484,6 +528,8 @@ class SqliteMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         """Perform semantic search using vector similarity with sqlite-vec."""
         query_text = query.strip()
@@ -504,12 +550,17 @@ class SqliteMemoryRepository:
                        vec_distance_cosine(vm.embedding, :query_embedding) AS distance
                 FROM memories m
                 INNER JOIN vec_memories vm ON m.id = vm.memory_id
-                WHERE m.user_id = :user_id AND m.is_obsolete = 0
+                WHERE m.user_id = :user_id
                 """,
             ]
 
             # Build parameters
             params = {"user_id": str(user_id), "query_embedding": embedding_bytes, "k": k}
+
+            if obsolete_only:
+                sql_parts.append(" AND m.is_obsolete = 1")
+            elif not include_obsolete:
+                sql_parts.append(" AND m.is_obsolete = 0")
 
             # Apply importance filter
             if importance_threshold:
@@ -1027,6 +1078,8 @@ class SqliteMemoryRepository:
         memory_id: int,
         project_ids: list[int] | None,
         max_links: int = 5,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Get memories linked to a specific memory (1-hop neighbors)
 
@@ -1059,7 +1112,13 @@ class SqliteMemoryRepository:
             .where(
                 MemoryTable.user_id == str(user_id),
                 MemoryTable.id != memory_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
             )
         )
 
@@ -1806,6 +1865,8 @@ class SqliteMemoryRepository:
         include_plans: bool = False,
         include_tasks: bool = False,
         max_nodes: int = 50,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Traverse graph using recursive CTE from center node.
 
@@ -2559,6 +2620,13 @@ class SqliteMemoryRepository:
             LIMIT :limit_plus_one
         """)
 
+        obsolete_clause = (
+            "AND m.is_obsolete = 1" if obsolete_only
+            else "" if include_obsolete else "AND m.is_obsolete = 0"
+        )
+        if obsolete_clause != "AND m.is_obsolete = 0":
+            query = text(str(query).replace("AND m.is_obsolete = 0", obsolete_clause))
+
         params = {
             "center_id": center_id,
             "center_type": center_type,
@@ -2654,6 +2722,7 @@ class SqliteMemoryRepository:
                 MemoryTable.id, MemoryTable.title, MemoryTable.importance,
                 MemoryTable.is_obsolete, MemoryTable.obsolete_reason,
                 MemoryTable.obsoleted_at, MemoryTable.superseded_by,
+                MemoryTable.updated_at,
             )
             .where(*conditions)
             .order_by(*ordering)
@@ -2669,6 +2738,7 @@ class SqliteMemoryRepository:
                     id=row[0], label=row[1], importance=row[2],
                     is_obsolete=row[3], obsolete_reason=row[4],
                     obsoleted_at=row[5], superseded_by=row[6],
+                    updated_at=row[7],
                 )
                 for row in rows
             ]

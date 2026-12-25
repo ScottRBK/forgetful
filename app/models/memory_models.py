@@ -451,6 +451,18 @@ class MemoryQueryRequest(BaseModel):
             "when False (default), linked memories may come from any project."
         ),
     )
+    obsolete: Literal["active", "all", "obsolete"] | None = Field(
+        None,
+        description=(
+            "Obsolete filter: active (default, not obsolete), all, or "
+            "obsolete only. Applies to primary results and linked "
+            "neighbors. Takes precedence over include_obsolete."
+        ),
+    )
+    include_obsolete: bool = Field(
+        False,
+        description="Legacy alias: when True and obsolete is absent, behaves as obsolete=all",
+    )
 
     @field_validator("query_context")
     @classmethod

@@ -315,6 +315,75 @@ class TestMemoryObsoleteFilter:
         assert bad.status_code == 400
 
 
+class TestMemorySearchObsoleteFilter:
+    """obsolete inclusion on the semantic search request path."""
+
+    @pytest.mark.asyncio
+    async def test_search_obsolete_modes(self, http_client):
+        def payload(title):
+            return {
+                "title": title, "content": f"{title} searchable topic",
+                "context": "search obsolete test", "keywords": ["searchable"],
+                "tags": ["test"], "importance": 5,
+            }
+        active = (await http_client.post(
+            "/api/v1/memories", json=payload("Searchable Alpha Active"),
+        )).json()["id"]
+        gone = (await http_client.post(
+            "/api/v1/memories", json=payload("Searchable Alpha Gone"),
+        )).json()["id"]
+        resp = await http_client.request(
+            "DELETE", f"/api/v1/memories/{gone}", json={"reason": "old"},
+        )
+        assert resp.status_code == 200
+        base = {"query": "searchable alpha", "k": 10, "include_links": 0}
+        cases = [
+            ({}, {active}),
+            ({"obsolete": "active"}, {active}),
+            ({"obsolete": "all"}, {active, gone}),
+            ({"obsolete": "obsolete"}, {gone}),
+            ({"include_obsolete": True}, {active, gone}),
+        ]
+        for extra, expected in cases:
+            resp = await http_client.post(
+                "/api/v1/memories/search", json={**base, **extra},
+            )
+            assert resp.status_code == 200, (extra, resp.text)
+            ids = {m["id"] for m in resp.json()["primary_memories"]}
+            assert ids == expected, extra
+        bad = await http_client.post(
+            "/api/v1/memories/search", json={**base, "obsolete": "bogus"},
+        )
+        assert bad.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_detail_carries_provenance_fields(self, http_client):
+        payload = {
+            "title": "Provenance Memory",
+            "content": "Content with provenance.",
+            "context": "provenance test",
+            "keywords": ["prov"],
+            "tags": ["test"],
+            "importance": 5,
+            "source_url": "https://example.test/source",
+            "confidence": 0.75,
+            "encoding_agent": "test-encoder",
+            "agent_id": "agent-1",
+        }
+        created = await http_client.post("/api/v1/memories", json=payload)
+        assert created.status_code in (200, 201), created.text
+        memory_id = created.json()["id"]
+        detail = await http_client.get(f"/api/v1/memories/{memory_id}")
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        assert body["source_url"] == "https://example.test/source"
+        assert body["confidence"] == 0.75
+        assert body["encoding_agent"] == "test-encoder"
+        assert body["agent_id"] == "agent-1"
+        assert "content" in body
+        assert "embedding" not in body
+
+
 class TestMemoryAPIRestore:
     """Test POST /api/v1/memories/{id}/restore against the obsolete memory contract."""
 

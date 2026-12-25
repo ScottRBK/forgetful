@@ -100,6 +100,11 @@ class MemoryService:
         Returns:
             MemoryQueryResults with primary memories, linked memories, and metadata
         """
+        obsolete_mode = memory_query.obsolete
+        if obsolete_mode is None:
+            obsolete_mode = "all" if memory_query.include_obsolete else "active"
+        include_obsolete = obsolete_mode in ("all", "obsolete")
+        obsolete_only = obsolete_mode == "obsolete"
         logger.info("querying primary memories", extra={"query": memory_query.query})
         scored = await self.memory_repo.search_scored(
             user_id=user_id,
@@ -109,6 +114,8 @@ class MemoryService:
             importance_threshold=memory_query.importance_threshold,
             project_ids=memory_query.project_ids,
             exclude_ids=None,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
         primary_memories = [m for m, _ in scored]
         score_by_id = {m.id: s for m, s in scored}
@@ -127,6 +134,8 @@ class MemoryService:
                 primary_memories=primary_memories,
                 max_links_per_primary=memory_query.max_links_per_primary,
                 project_ids=linked_memory_projects,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             logger.info("linked memory query completed", extra={"number of linked memories": len(linked_memories)})
 
@@ -870,6 +879,8 @@ class MemoryService:
             primary_memories: list[Memory],
             max_links_per_primary: int,
             project_ids: list[int] | None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[LinkedMemory]:
         """Fetch linked memories for each primary result
 
@@ -891,6 +902,8 @@ class MemoryService:
                     user_id=user_id,
                     project_ids=project_ids,
                     max_links=max_links_per_primary,
+                    include_obsolete=include_obsolete,
+                    obsolete_only=obsolete_only,
                 )
 
                 for linked_memory in links:
