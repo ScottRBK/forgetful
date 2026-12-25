@@ -265,14 +265,18 @@ class InMemoryMemoryRepository(MemoryRepository):
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Mock semantic search - returns memories sorted by importance"""
         user_memories = self._memories.get(user_id, {})
 
         memories = list(user_memories.values())
 
-        # Filter out obsolete memories (soft delete)
-        memories = [m for m in memories if not m.is_obsolete]
+        if obsolete_only:
+            memories = [m for m in memories if m.is_obsolete]
+        elif not include_obsolete:
+            memories = [m for m in memories if not m.is_obsolete]
 
         # Apply filters
         if importance_threshold:
@@ -300,6 +304,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ):
         from app.models.memory_models import MemoryScore
 
@@ -311,6 +317,8 @@ class InMemoryMemoryRepository(MemoryRepository):
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
         return [
             (m, MemoryScore(memory_id=m.id, similarity=1.0 - 0.01 * i))
@@ -462,6 +470,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         memory_id: int,
         project_ids: list[int] | None,
         max_links: int = 5,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Get linked memories (1-hop neighbors)"""
         linked_ids = self._links.get(memory_id, set())
@@ -470,8 +480,10 @@ class InMemoryMemoryRepository(MemoryRepository):
         for linked_id in linked_ids:
             memory = await self.get_memory_by_id(user_id, linked_id)
             if memory:
-                # Filter out obsolete memories (soft delete)
-                if memory.is_obsolete:
+                if obsolete_only:
+                    if not memory.is_obsolete:
+                        continue
+                elif not include_obsolete and memory.is_obsolete:
                     continue
 
                 # Apply project filter if specified

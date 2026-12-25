@@ -80,6 +80,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         return [memory for memory, _ in await self.search_scored(
             user_id=user_id,
@@ -89,6 +91,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def search_scored(
@@ -100,6 +104,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         if settings.HYBRID_SEARCH_ENABLED:
             return await self._hybrid_search_scored(
@@ -110,6 +116,8 @@ class PostgresMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
 
         if settings.RERANKING_ENABLED:
@@ -124,6 +132,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         if not dense_candidates or not settings.RERANKING_ENABLED or len(dense_candidates) <= k:
@@ -165,6 +175,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         query_text = query.strip()
         embeddings = await self._generate_embeddings(query_text)
@@ -179,6 +191,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         keyword_candidates: list[tuple[Memory, int]] = []
@@ -190,6 +204,8 @@ class PostgresMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
         except SQLAlchemyError as exc:
             logger.warning("keyword leg failed, falling back to dense only", exc_info=exc)
@@ -218,6 +234,8 @@ class PostgresMemoryRepository:
             user_id=user_id,
             embeddings=embeddings,
             ids=pool_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         pool_memories = [memory_by_id[mid] for mid in pool_ids if mid in memory_by_id]
@@ -264,8 +282,14 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> str:
         sql_parts: list[str] = []
+        if obsolete_only:
+            sql_parts.append(" AND m.is_obsolete IS TRUE")
+        elif not include_obsolete:
+            sql_parts.append(" AND m.is_obsolete IS FALSE")
         if importance_threshold:
             sql_parts.append(" AND m.importance >= :importance_threshold")
             params["importance_threshold"] = importance_threshold
@@ -299,6 +323,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, int]]:
         kq = build_keyword_query(query)
         if kq.is_empty:
@@ -319,6 +345,8 @@ class PostgresMemoryRepository:
                 importance_threshold,
                 project_ids,
                 exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             sql_parts = [
                 """
@@ -327,7 +355,6 @@ class PostgresMemoryRepository:
                 FROM memories m, q
                 WHERE m.search_tsv @@ q.q
                   AND m.user_id = :user_id
-                  AND m.is_obsolete IS FALSE
                 """,
                 filter_sql,
                 """
@@ -361,6 +388,8 @@ class PostgresMemoryRepository:
         user_id: UUID,
         embeddings: list[float],
         ids: list[int],
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> dict[int, float]:
         if not ids:
             return {}
@@ -370,7 +399,13 @@ class PostgresMemoryRepository:
             select(MemoryTable.id, distance_expr.label("distance"))
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
                 MemoryTable.id.in_(ids),
             )
         )
@@ -386,6 +421,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         distance_expr = MemoryTable.embedding.cosine_distance(embeddings)
 
@@ -394,7 +431,13 @@ class PostgresMemoryRepository:
             .options(*self._memory_search_selectinloads())
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
             )
         )
 
@@ -426,6 +469,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         return [memory for memory, _ in await self.semantic_search_scored(
             user_id=user_id,
@@ -434,6 +479,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def semantic_search_scored(
@@ -444,6 +491,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         query_text = query.strip()
         embeddings = await self._generate_embeddings(query_text)
@@ -461,7 +510,13 @@ class PostgresMemoryRepository:
             )
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
             )
         )
 
@@ -858,6 +913,8 @@ class PostgresMemoryRepository:
             memory_id: int,
             project_ids: list[int] | None,
             max_links: int = 5,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[Memory]:
         """Get memories linked to a specific memory (1-hop neighbors)
 
@@ -887,7 +944,17 @@ class PostgresMemoryRepository:
                 selectinload(MemoryTable.documents),
                 selectinload(MemoryTable.files),
             )
-            .where(MemoryTable.user_id==user_id, MemoryTable.id!=memory_id, MemoryTable.is_obsolete.is_(False))
+            .where(
+                MemoryTable.user_id==user_id,
+                MemoryTable.id!=memory_id,
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
+            )
         )
 
         if project_ids:
@@ -1674,6 +1741,8 @@ class PostgresMemoryRepository:
         include_plans: bool = False,
         include_tasks: bool = False,
         max_nodes: int = 50,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Traverse graph using recursive CTE from center node.
 
@@ -2199,6 +2268,15 @@ class PostgresMemoryRepository:
                   AND t.id = gt.node_id
                   AND pl.user_id = :user_id
             """)
+
+        obsolete_clause = (
+            "AND m.is_obsolete = true" if obsolete_only
+            else "" if include_obsolete else "AND m.is_obsolete = false"
+        )
+        if obsolete_clause != "AND m.is_obsolete = false":
+            edge_queries = [
+                q.replace("AND m.is_obsolete = false", obsolete_clause) for q in edge_queries
+            ]
 
         # If no edges to traverse, just return the center node
         if not edge_queries:
