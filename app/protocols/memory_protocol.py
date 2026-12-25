@@ -107,6 +107,8 @@ class MemoryRepository(Protocol):
             user_id: UUID,
             memory_ids: list[int],
             project_ids: list[int] | None = None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links with at least one endpoint in ``memory_ids``, both ends in range."""
         ...
@@ -142,6 +144,7 @@ class MemoryRepository(Protocol):
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -185,6 +188,8 @@ class MemoryRepository(Protocol):
         project_ids: list[int] | None = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[GraphProjectionEntry], int]:
         """Narrow memory rows for the compact graph projection.
 

@@ -3,6 +3,7 @@
 Used by the /api/v1/graph/subgraph endpoint and by the narrow
 projection queries behind the compact graph response.
 """
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -23,6 +24,10 @@ class GraphProjectionEntry(BaseModel):
     importance: int | None = None
     project_id: int | None = None
     plan_id: int | None = None
+    is_obsolete: bool = False
+    obsolete_reason: str | None = None
+    obsoleted_at: datetime | None = None
+    superseded_by: int | None = None
     project_ids: list[int] = Field(default_factory=list)
     document_ids: list[int] = Field(default_factory=list)
     code_artifact_ids: list[int] = Field(default_factory=list)

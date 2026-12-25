@@ -1093,6 +1093,8 @@ class PostgresMemoryRepository:
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Get memory-to-memory links touching any of ``memory_ids`` (graph overview).
 
@@ -1121,8 +1123,12 @@ class PostgresMemoryRepository:
             source.user_id == user_id,
             target.user_id == user_id,
         ]
-        conditions.append(source.is_obsolete.is_(False))
-        conditions.append(target.is_obsolete.is_(False))
+        if obsolete_only:
+            conditions.append(source.is_obsolete.is_(True))
+            conditions.append(target.is_obsolete.is_(True))
+        elif not include_obsolete:
+            conditions.append(source.is_obsolete.is_(False))
+            conditions.append(target.is_obsolete.is_(False))
         if project_ids:
             for endpoint in (source, target):
                 conditions.append(
@@ -1161,6 +1167,7 @@ class PostgresMemoryRepository:
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -1198,7 +1205,9 @@ class PostgresMemoryRepository:
         conditions = [MemoryTable.user_id == user_id]
 
         # Conditional obsolete filter
-        if not include_obsolete:
+        if obsolete_only:
+            conditions.append(MemoryTable.is_obsolete.is_(True))
+        elif not include_obsolete:
             conditions.append(MemoryTable.is_obsolete.is_(False))
 
         if importance_min is not None:
@@ -2299,21 +2308,25 @@ class PostgresMemoryRepository:
         project_ids: list[int] | None = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[GraphProjectionEntry], int]:
         """Narrow memory rows for the compact graph projection.
 
-        Selects only id, title and importance (never content or the
-        embedding vector) in one paged query with the same user,
-        obsolete and project predicates and ordering as
-        ``list_memories``, then relation ids in bulk per association
-        table. ``limit=None`` returns every matching memory.
+        Selects only id, title, importance and the obsolete fields
+        (never content or the embedding vector) in one paged query
+        with the same user, obsolete and project predicates and
+        ordering as ``list_memories``, then relation ids in bulk per
+        association table. ``limit=None`` returns every matching
+        memory.
         """
         from sqlalchemy import func
 
-        conditions = [
-            MemoryTable.user_id == user_id,
-            MemoryTable.is_obsolete.is_(False),
-        ]
+        conditions = [MemoryTable.user_id == user_id]
+        if obsolete_only:
+            conditions.append(MemoryTable.is_obsolete.is_(True))
+        elif not include_obsolete:
+            conditions.append(MemoryTable.is_obsolete.is_(False))
         if project_ids:
             conditions.append(
                 select(memory_project_association.c.memory_id).where(
@@ -2334,7 +2347,11 @@ class PostgresMemoryRepository:
         else:
             ordering = [order, id_tiebreak]
         stmt = (
-            select(MemoryTable.id, MemoryTable.title, MemoryTable.importance)
+            select(
+                MemoryTable.id, MemoryTable.title, MemoryTable.importance,
+                MemoryTable.is_obsolete, MemoryTable.obsolete_reason,
+                MemoryTable.obsoleted_at, MemoryTable.superseded_by,
+            )
             .where(*conditions)
             .order_by(*ordering)
         )
@@ -2345,7 +2362,11 @@ class PostgresMemoryRepository:
             total = await session.scalar(count_stmt)
             rows = (await session.execute(stmt)).all()
             entries = [
-                GraphProjectionEntry(id=row[0], label=row[1], importance=row[2])
+                GraphProjectionEntry(
+                    id=row[0], label=row[1], importance=row[2],
+                    is_obsolete=row[3], obsolete_reason=row[4],
+                    obsoleted_at=row[5], superseded_by=row[6],
+                )
                 for row in rows
             ]
             if entries:

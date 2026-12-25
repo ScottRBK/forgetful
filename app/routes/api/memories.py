@@ -90,6 +90,8 @@ def register(mcp: FastMCP):
             updated_to: Inclusive updated-at ceiling, ISO 8601 with timezone (optional)
             tags: Comma-separated tags (optional)
             include_obsolete: Include obsolete memories (default false)
+            obsolete: active (default), all, or obsolete only. Takes
+                      precedence over include_obsolete when supplied.
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -164,8 +166,20 @@ def register(mcp: FastMCP):
         tags_raw = params.get("tags")
         tags = [t.strip() for t in tags_raw.split(",") if t.strip()] if tags_raw else None
 
-        # Parse include_obsolete
-        include_obsolete = params.get("include_obsolete", "false").lower() == "true"
+        # Parse obsolete filter: explicit param wins, legacy
+        # include_obsolete=true maps to "all".
+        obsolete_filter = params.get("obsolete")
+        if obsolete_filter is not None and obsolete_filter not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {obsolete_filter}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+        if obsolete_filter is None:
+            obsolete_filter = (
+                "all" if params.get("include_obsolete", "false").lower() == "true" else "active"
+            )
+        include_obsolete = obsolete_filter in ("all", "obsolete")
+        obsolete_only = obsolete_filter == "obsolete"
 
         q = params.get("q")
         if q == "":
@@ -197,6 +211,7 @@ def register(mcp: FastMCP):
             offset=offset,
             project_ids=project_ids,
             include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
             sort_by=sort_by,
             sort_order=sort_order,
             tags=tags,

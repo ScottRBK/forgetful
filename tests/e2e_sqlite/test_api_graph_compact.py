@@ -94,9 +94,9 @@ async def test_compact_shape_and_meta(http_client):
 
     by_id = {n["id"]: n for n in data["nodes"]}
     # Painted/scope fields survive; detail-panel fields do not.
-    assert by_id[f"memory_{mem1}"]["data"] == {"importance": 8}
-    assert by_id[f"memory_{mem2}"]["data"] == {"importance": 3}
-    assert by_id[f"entity_{ent1}"]["data"] == {}
+    assert by_id[f"memory_{mem1}"]["data"] == {"importance": 8, "is_obsolete": False, "project_ids": []}
+    assert by_id[f"memory_{mem2}"]["data"] == {"importance": 3, "is_obsolete": False, "project_ids": []}
+    assert by_id[f"entity_{ent1}"]["data"] == {"project_ids": []}
     assert by_id[f"entity_{ent1}"]["label"] == "Compact Entity One"
     assert by_id[f"plan_{plan_id}"]["data"] == {"project_id": project_id}
     assert by_id[f"task_{task_id}"]["data"] == {"plan_id": plan_id}
@@ -379,3 +379,38 @@ async def test_compact_matches_default_sets(http_client):
     assert c["meta"]["totals"]["memory"] == d["meta"]["memory_count"]
     assert c["meta"]["totals"]["entity"] == d["meta"]["entity_count"]
     assert c["meta"]["totals"]["project"] == d["meta"]["project_count"]
+
+
+@pytest.mark.asyncio
+async def test_obsolete_filter_modes(http_client):
+    """obsolete=active|all|obsolete applies on both graph paths, the
+    legacy include_obsolete=true maps to all, and a bad value is 400."""
+    active = await _memory(http_client, "Filter Active Memory")
+    gone = await _memory(http_client, "Filter Obsolete Memory")
+    resp = await http_client.request(
+        "DELETE", f"/api/v1/memories/{gone}", json={"reason": "superseded by newer"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    modes = [
+        ("", {active}),
+        ("&obsolete=active", {active}),
+        ("&obsolete=all", {active, gone}),
+        ("&obsolete=obsolete", {gone}),
+        ("&include_obsolete=true", {active, gone}),
+    ]
+    for prefix in ("/api/v1/graph?projection=compact&", "/api/v1/graph?"):
+        for suffix, expected in modes:
+            r = await http_client.get(f"{prefix}node_types=memory{suffix}")
+            assert r.status_code == 200, (prefix, suffix, r.text)
+            ids = {n["id"] for n in r.json()["nodes"]}
+            assert ids == {f"memory_{i}" for i in expected}, (prefix, suffix, ids)
+
+    for prefix in ("/api/v1/graph?projection=compact&", "/api/v1/graph?"):
+        r = await http_client.get(f"{prefix}node_types=memory&obsolete=all")
+        node = next(n for n in r.json()["nodes"] if n["id"] == f"memory_{gone}")
+        assert node["data"]["is_obsolete"] is True
+        assert node["data"]["obsolete_reason"] == "superseded by newer"
+        assert node["data"]["obsoleted_at"]
+        bad = await http_client.get(f"{prefix}node_types=memory&obsolete=bogus")
+        assert bad.status_code == 400

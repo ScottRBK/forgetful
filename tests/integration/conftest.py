@@ -547,6 +547,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         offset: int = 0,
         project_ids: list[int] | None = None,
         include_obsolete: bool = False,
+        obsolete_only: bool = False,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         tags: list[str] | None = None,
@@ -573,7 +574,9 @@ class InMemoryMemoryRepository(MemoryRepository):
         memories = list(user_memories.values())
 
         # Filter obsolete memories unless include_obsolete is True
-        if not include_obsolete:
+        if obsolete_only:
+            memories = [m for m in memories if m.is_obsolete]
+        elif not include_obsolete:
             memories = [m for m in memories if not m.is_obsolete]
 
         # Apply project filter if provided
@@ -619,6 +622,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links touching any of ``memory_ids``, both ends inside the filtered set."""
         if not memory_ids:
@@ -627,7 +632,10 @@ class InMemoryMemoryRepository(MemoryRepository):
         wanted = set(memory_ids)
 
         def visible(memory) -> bool:
-            if memory.is_obsolete:
+            if obsolete_only:
+                if not memory.is_obsolete:
+                    return False
+            elif not include_obsolete and memory.is_obsolete:
                 return False
             if project_ids:
                 return any(pid in memory.project_ids for pid in project_ids)
@@ -655,6 +663,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         project_ids: list[int] | None = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[GraphProjectionEntry], int]:
         """In-memory mirror of the narrow compact-projection rows."""
         memories, total = await self.list_memories(
@@ -662,6 +672,8 @@ class InMemoryMemoryRepository(MemoryRepository):
             limit=limit if limit is not None else 10**9,
             offset=offset,
             project_ids=project_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
             sort_by=sort_by,
             sort_order=sort_order,
         )
@@ -670,6 +682,10 @@ class InMemoryMemoryRepository(MemoryRepository):
                 id=m.id,
                 label=m.title,
                 importance=m.importance,
+                is_obsolete=m.is_obsolete,
+                obsolete_reason=m.obsolete_reason,
+                obsoleted_at=m.obsoleted_at,
+                superseded_by=m.superseded_by,
                 project_ids=sorted(m.project_ids or []),
                 document_ids=sorted(m.document_ids or []),
                 code_artifact_ids=sorted(m.code_artifact_ids or []),
@@ -1596,8 +1612,7 @@ class InMemoryEntityRepository(EntityRepository):
         entities, total = await self.list_entities(
             user_id, limit=limit if limit is not None else 10**9, offset=offset,
         )
-        return [GraphProjectionEntry(id=e.id, label=e.name) for e in entities], total
-
+        return [GraphProjectionEntry(id=e.id, label=e.name, project_ids=sorted(e.project_ids or [])) for e in entities], total
     async def list_entities(
         self,
         user_id: UUID,

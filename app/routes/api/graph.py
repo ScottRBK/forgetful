@@ -23,11 +23,16 @@ GRAPH_NODE_TYPES = (
 )
 
 # Fields of the per-node ``data`` payload that graph clients paint or
-# scope by: importance sizes memory nodes, project_id/plan_id drive
-# project scoping and plan/task nesting. Everything else in the
-# default payload (tags, timestamps, descriptions, statuses) is
-# detail-panel material, fetched on selection via the detail routes.
-_COMPACT_NODE_DATA_FIELDS = ("importance", "project_id", "plan_id")
+# scope by: importance sizes memory nodes, project_id/plan_id and
+# entity project_ids drive project scoping and plan/task nesting,
+# and the obsolete fields let a client tell superseded memories
+# apart when they are requested. Everything else in the default
+# payload (tags, timestamps, descriptions, statuses) is detail-panel
+# material, fetched on selection via the detail routes.
+_COMPACT_NODE_DATA_FIELDS = (
+    "importance", "project_id", "plan_id", "is_obsolete",
+    "obsolete_reason", "obsoleted_at", "superseded_by", "project_ids",
+)
 
 COMPACT_MAX_NODES_CAP = 100_000
 COMPACT_DEFAULT_MAX_NODES = 10_000
@@ -255,6 +260,8 @@ def register(mcp: FastMCP):
         cross_page_edges: bool,
         collection_mode: str = "bounded",
         collection_limit: int | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int], dict[str, int]]:
         """Assemble one overview graph page (or the whole graph when
         limit covers every memory) from the domain services.
@@ -317,6 +324,8 @@ def register(mcp: FastMCP):
                 limit=limit,
                 offset=offset,
                 project_ids=project_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
                 sort_by=sort_by,
                 sort_order=sort_order,
             )
@@ -336,6 +345,11 @@ def register(mcp: FastMCP):
                         "importance": memory.importance,
                         "tags": memory.tags,
                         "created_at": memory.created_at.isoformat() if memory.created_at else None,
+                        "is_obsolete": memory.is_obsolete,
+                        "obsolete_reason": memory.obsolete_reason,
+                        "obsoleted_at": memory.obsoleted_at.isoformat() if memory.obsoleted_at else None,
+                        "superseded_by": memory.superseded_by,
+                        "project_ids": list(memory.project_ids or []),
                     },
                 })
 
@@ -358,6 +372,8 @@ def register(mcp: FastMCP):
                     user_id=user.id,
                     memory_ids=sorted(seen_memory_ids),
                     project_ids=project_ids,
+                    include_obsolete=include_obsolete,
+                    obsolete_only=obsolete_only,
                 )
                 for source_id, target_id in memory_links:
                     low, high = sorted((source_id, target_id))
@@ -406,6 +422,7 @@ def register(mcp: FastMCP):
                         "name": entity.name,
                         "entity_type": entity.entity_type,
                         "created_at": entity.created_at.isoformat() if entity.created_at else None,
+                        "project_ids": list(entity.project_ids or []),
                     },
                 })
 
@@ -508,6 +525,7 @@ def register(mcp: FastMCP):
                         "document_type": document.document_type,
                         "tags": document.tags,
                         "created_at": document.created_at.isoformat() if document.created_at else None,
+                        "project_id": document.project_id,
                     },
                 })
 
@@ -536,6 +554,7 @@ def register(mcp: FastMCP):
                         "language": artifact.language,
                         "tags": artifact.tags,
                         "created_at": artifact.created_at.isoformat() if artifact.created_at else None,
+                        "project_id": artifact.project_id,
                     },
                 })
 
@@ -949,8 +968,11 @@ def register(mcp: FastMCP):
         scoped_project_id: int | None,
         sort_by: str,
         sort_order: str,
+        cross_page_edges: bool,
         collection_mode: str = "bounded",
         collection_limit: int | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, int], dict[str, int]]:
         """Assemble the whole graph from narrow projection rows.
 
@@ -1011,6 +1033,8 @@ def register(mcp: FastMCP):
                 project_ids=project_ids,
                 sort_by=sort_by,
                 sort_order=sort_order,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             collection_totals["memory"] = total_memory_count
             for entry in memory_entries:
@@ -1018,6 +1042,14 @@ def register(mcp: FastMCP):
                 data: dict[str, Any] = {}
                 if entry.importance is not None:
                     data["importance"] = entry.importance
+                data["is_obsolete"] = entry.is_obsolete
+                data["project_ids"] = entry.project_ids
+                if entry.obsolete_reason is not None:
+                    data["obsolete_reason"] = entry.obsolete_reason
+                if entry.obsoleted_at is not None:
+                    data["obsoleted_at"] = entry.obsoleted_at.isoformat()
+                if entry.superseded_by is not None:
+                    data["superseded_by"] = entry.superseded_by
                 nodes.append({
                     "id": f"memory_{entry.id}",
                     "type": "memory",
@@ -1029,6 +1061,8 @@ def register(mcp: FastMCP):
                     user_id=user.id,
                     memory_ids=sorted(seen_memory_ids),
                     project_ids=project_ids,
+                    include_obsolete=include_obsolete,
+                    obsolete_only=obsolete_only,
                 )
                 for source_id, target_id in memory_links:
                     low, high = sorted((source_id, target_id))
@@ -1051,7 +1085,7 @@ def register(mcp: FastMCP):
                     "id": f"entity_{entry.id}",
                     "type": "entity",
                     "label": entry.label,
-                    "data": {},
+                    "data": {"project_ids": entry.project_ids},
                 })
             entity_relationships = await mcp.entity_service.get_all_entity_relationships(
                 user_id=user.id,
@@ -1113,7 +1147,7 @@ def register(mcp: FastMCP):
                     "id": f"document_{entry.id}",
                     "type": "document",
                     "label": entry.label,
-                    "data": {},
+                    "data": {"project_id": entry.project_id} if entry.project_id is not None else {},
                 })
 
         code_artifact_entries = []
@@ -1129,7 +1163,7 @@ def register(mcp: FastMCP):
                     "id": f"code_artifact_{entry.id}",
                     "type": "code_artifact",
                     "label": entry.label,
-                    "data": {},
+                    "data": {"project_id": entry.project_id} if entry.project_id is not None else {},
                 })
 
         file_entries = []
@@ -1408,7 +1442,9 @@ def register(mcp: FastMCP):
                        meta.collection_limits reports per-type totals, the
                        mode, and whether anything was truncated either way.
                        Applies to the compact projection too.
-            projection: Opt-in "compact" returns one bounded whole-graph
+            obsolete: active (default), all, or obsolete only. Legacy
+                      include_obsolete=true maps to all when obsolete
+                      is absent.            projection: Opt-in "compact" returns one bounded whole-graph
                       response with slim node/edge payloads (see below);
                       any other value is rejected. Absent keeps the
                       paginated default response unchanged.
@@ -1436,7 +1472,20 @@ def register(mcp: FastMCP):
             "unbounded" if params.get("unbounded", "false").lower() == "true" else "bounded"
         )
         collection_limit = settings.GRAPH_COLLECTION_LIMIT
-
+        # Obsolete filter: explicit param wins, legacy
+        # include_obsolete=true maps to "all". Default stays active-only.
+        obsolete_filter = params.get("obsolete")
+        if obsolete_filter is not None and obsolete_filter not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {obsolete_filter}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+        if obsolete_filter is None:
+            obsolete_filter = (
+                "all" if params.get("include_obsolete", "false").lower() == "true" else "active"
+            )
+        include_obsolete = obsolete_filter in ("all", "obsolete")
+        obsolete_only = obsolete_filter == "obsolete"
         # Parse node_types parameter (new approach)
         available_types = _resolve_available_node_types()
         node_types_str = params.get("node_types")
@@ -1581,6 +1630,8 @@ def register(mcp: FastMCP):
                 sort_order=sort_order,
                 collection_mode=collection_mode,
                 collection_limit=collection_limit,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             return JSONResponse(_compact_graph_response(
                 all_nodes, all_edges, total_memory_count, max_nodes,
@@ -1610,6 +1661,8 @@ def register(mcp: FastMCP):
             cross_page_edges=cross_page_edges,
             collection_mode=collection_mode,
             collection_limit=collection_limit,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         counts = _graph_meta_counts(nodes, edges)
@@ -1638,8 +1691,7 @@ def register(mcp: FastMCP):
             node_type
             for node_type, total in collection_totals.items()
             if node_type != "memory"
-            and collection_returned.get(node_type, 0) < total
-        )
+            and collection_returned.get(node_type, 0) < total        )
 
         return JSONResponse({
             "nodes": nodes,

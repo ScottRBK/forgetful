@@ -288,7 +288,7 @@ class SqliteEntityRepository:
         limit: int | None = None,
         offset: int = 0,
     ) -> tuple[list[GraphProjectionEntry], int]:
-        """Narrow entity rows (id, name) for the compact projection."""
+        """Narrow entity rows (id, name, project_ids) for compact."""
         from sqlalchemy import func
 
         conditions = [EntitiesTable.user_id == str(user_id)]
@@ -303,8 +303,17 @@ class SqliteEntityRepository:
         async with self.db_adapter.session(user_id) as session:
             total = await session.scalar(count_stmt)
             rows = (await session.execute(stmt)).all()
-        return [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows], total or 0
-
+        entries = [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows]
+        if entries:
+            by_id = {e.id: e for e in entries}
+            rel_rows = (await session.execute(
+                select(entity_project_association.c.entity_id, entity_project_association.c.project_id)
+                .where(entity_project_association.c.entity_id.in_([e.id for e in entries]))
+                .order_by(entity_project_association.c.entity_id, entity_project_association.c.project_id),
+            )).all()
+            for entity_id, project_id in rel_rows:
+                by_id[entity_id].project_ids.append(project_id)
+        return entries, total or 0
     async def search_entities(
         self,
         user_id: UUID,
