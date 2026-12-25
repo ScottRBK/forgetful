@@ -235,6 +235,7 @@ class CodeArtifactService:
         project_id: int | None = None,
         language: str | None = None,
         tags: list[str] | None = None,
+        internal: bool = False,
     ) -> list[CodeArtifactSummary]:
         """List artifacts with optional filtering
 
@@ -278,11 +279,12 @@ class CodeArtifactService:
                 user_id=user_id,
                 entity_type=EntityType.CODE_ARTIFACT,
                 entity_id=0,  # Query spans multiple artifacts
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [a.id for a in artifacts],
-                    "total_count": len(artifacts),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(artifacts), "total_count": len(artifacts)}
+                    if internal
+                    else {"result_ids": [a.id for a in artifacts], "total_count": len(artifacts)}
+                ),
                 metadata={
                     "project_id": project_id,
                     "language": language,
@@ -301,6 +303,7 @@ class CodeArtifactService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[CodeArtifactSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.artifact_repo.list_code_artifacts_page(
@@ -316,11 +319,12 @@ class CodeArtifactService:
                 user_id=user_id,
                 entity_type=EntityType.CODE_ARTIFACT,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "project_id": project_id,
                     "language": language,

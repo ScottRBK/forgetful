@@ -1805,7 +1805,7 @@ List activity events with filtering and pagination.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `entity_type` | string | - | Filter by type: `memory`, `project`, `document`, `code_artifact`, `entity`, `link` |
-| `action` | string | - | Filter by action: `created`, `updated`, `deleted`, `read`, `queried` |
+| `action` | string | - | Filter by action: `created`, `updated`, `deleted`, `read`, `queried`, `internal` |
 | `entity_id` | int | - | Filter by specific entity ID |
 | `actor` | string | - | Filter by actor: `user`, `system`, `llm-maintenance` |
 | `since` | datetime | - | Only events after this timestamp (ISO 8601) |
@@ -1883,6 +1883,7 @@ Get activity history for a specific entity.
 - `deleted` - Entity was soft-deleted (obsolete)
 - `read` - Entity was read (if `ACTIVITY_TRACK_READS=true`)
 - `queried` - Search was performed (if `ACTIVITY_TRACK_READS=true`)
+- `internal` - Internal list query behind a graph load (if `ACTIVITY_TRACK_READS=true`); snapshot carries counts only, no result ids
 
 **Actor Types:**
 - `user` - Human user action
@@ -1905,6 +1906,11 @@ For `updated` events, the `changes` field contains a diff:
 ```
 
 Only modified fields are included. The `snapshot` field contains the full entity state after the change.
+
+Created and updated events also carry `metadata.graph_patch` with the compact graph
+node and edge triples derivable from the snapshot, so a client can patch its graph
+without refetching. Link and entity-relationship events carry the edge triple alone.
+The snapshot itself is unchanged for existing consumers.
 
 ### Link Events
 
