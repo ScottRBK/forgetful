@@ -63,6 +63,9 @@ def register(mcp: FastMCP):
                        each non-memory collection at GRAPH_COLLECTION_LIMIT;
                        meta.collection_limits reports per-type totals, the
                        mode, and whether anything was truncated either way.
+            obsolete: active (default), all, or obsolete only. Legacy
+                      include_obsolete=true maps to all when obsolete
+                      is absent.
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -82,6 +85,20 @@ def register(mcp: FastMCP):
             "unbounded" if params.get("unbounded", "false").lower() == "true" else "bounded"
         )
         collection_limit = settings.GRAPH_COLLECTION_LIMIT
+        # Obsolete filter: explicit param wins, legacy
+        # include_obsolete=true maps to "all". Default stays active-only.
+        obsolete_filter = params.get("obsolete")
+        if obsolete_filter is not None and obsolete_filter not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {obsolete_filter}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+        if obsolete_filter is None:
+            obsolete_filter = (
+                "all" if params.get("include_obsolete", "false").lower() == "true" else "active"
+            )
+        include_obsolete = obsolete_filter in ("all", "obsolete")
+        obsolete_only = obsolete_filter == "obsolete"
 
         # Parse node_types parameter (new approach)
         available_types = _resolve_available_node_types()
@@ -232,6 +249,8 @@ def register(mcp: FastMCP):
                 limit=limit,
                 offset=offset,
                 project_ids=project_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
                 sort_by=sort_by,
                 sort_order=sort_order,
             )
@@ -251,6 +270,11 @@ def register(mcp: FastMCP):
                         "importance": memory.importance,
                         "tags": memory.tags,
                         "created_at": memory.created_at.isoformat() if memory.created_at else None,
+                        "is_obsolete": memory.is_obsolete,
+                        "obsolete_reason": memory.obsolete_reason,
+                        "obsoleted_at": memory.obsoleted_at.isoformat() if memory.obsoleted_at else None,
+                        "superseded_by": memory.superseded_by,
+                        "project_ids": list(memory.project_ids or []),
                     },
                 })
 
@@ -273,6 +297,8 @@ def register(mcp: FastMCP):
                     user_id=user.id,
                     memory_ids=sorted(seen_memory_ids),
                     project_ids=project_ids,
+                    include_obsolete=include_obsolete,
+                    obsolete_only=obsolete_only,
                 )
                 for source_id, target_id in memory_links:
                     low, high = sorted((source_id, target_id))
@@ -321,6 +347,7 @@ def register(mcp: FastMCP):
                         "name": entity.name,
                         "entity_type": entity.entity_type,
                         "created_at": entity.created_at.isoformat() if entity.created_at else None,
+                        "project_ids": list(entity.project_ids or []),
                     },
                 })
 
@@ -423,6 +450,7 @@ def register(mcp: FastMCP):
                         "document_type": document.document_type,
                         "tags": document.tags,
                         "created_at": document.created_at.isoformat() if document.created_at else None,
+                        "project_id": document.project_id,
                     },
                 })
 
@@ -451,6 +479,7 @@ def register(mcp: FastMCP):
                         "language": artifact.language,
                         "tags": artifact.tags,
                         "created_at": artifact.created_at.isoformat() if artifact.created_at else None,
+                        "project_id": artifact.project_id,
                     },
                 })
 

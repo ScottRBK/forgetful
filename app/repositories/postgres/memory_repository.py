@@ -1077,6 +1077,8 @@ class PostgresMemoryRepository:
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Get memory-to-memory links touching any of ``memory_ids`` (graph overview).
 
@@ -1105,8 +1107,12 @@ class PostgresMemoryRepository:
             source.user_id == user_id,
             target.user_id == user_id,
         ]
-        conditions.append(source.is_obsolete.is_(False))
-        conditions.append(target.is_obsolete.is_(False))
+        if obsolete_only:
+            conditions.append(source.is_obsolete.is_(True))
+            conditions.append(target.is_obsolete.is_(True))
+        elif not include_obsolete:
+            conditions.append(source.is_obsolete.is_(False))
+            conditions.append(target.is_obsolete.is_(False))
         if project_ids:
             for endpoint in (source, target):
                 conditions.append(
@@ -1145,6 +1151,7 @@ class PostgresMemoryRepository:
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -1182,7 +1189,9 @@ class PostgresMemoryRepository:
         conditions = [MemoryTable.user_id == user_id]
 
         # Conditional obsolete filter
-        if not include_obsolete:
+        if obsolete_only:
+            conditions.append(MemoryTable.is_obsolete.is_(True))
+        elif not include_obsolete:
             conditions.append(MemoryTable.is_obsolete.is_(False))
 
         if importance_min is not None:

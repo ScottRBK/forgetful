@@ -272,6 +272,49 @@ class TestMemoryAPIDelete:
         assert get_response.json()["obsolete_reason"] == "Test deletion"
 
 
+class TestMemoryObsoleteFilter:
+    """obsolete=active|all|obsolete on GET /api/v1/memories."""
+
+    @pytest.mark.asyncio
+    async def _seed(self, http_client):
+        def payload(title):
+            return {
+                "title": title, "content": f"Content of {title}",
+                "context": "obsolete filter test", "keywords": ["obs-filter"],
+                "tags": ["test"], "importance": 5,
+            }
+        active = (await http_client.post("/api/v1/memories", json=payload("Filter Active"))).json()["id"]
+        gone = (await http_client.post("/api/v1/memories", json=payload("Filter Gone"))).json()["id"]
+        resp = await http_client.request(
+            "DELETE", f"/api/v1/memories/{gone}", json={"reason": "old"},
+        )
+        assert resp.status_code == 200
+        return active, gone
+
+    @pytest.mark.asyncio
+    async def test_obsolete_filter_modes(self, http_client):
+        active, gone = await self._seed(http_client)
+        cases = [
+            ("", {active}),
+            ("?obsolete=active", {active}),
+            ("?obsolete=all", {active, gone}),
+            ("?obsolete=obsolete", {gone}),
+            ("?include_obsolete=true", {active, gone}),
+        ]
+        for suffix, expected in cases:
+            resp = await http_client.get(f"/api/v1/memories{suffix}")
+            assert resp.status_code == 200, resp.text
+            ids = {m["id"] for m in resp.json()["memories"]}
+            assert ids == expected, suffix
+        resp = await http_client.get("/api/v1/memories?obsolete=all")
+        gone_row = next(m for m in resp.json()["memories"] if m["id"] == gone)
+        assert gone_row["is_obsolete"] is True
+        assert gone_row["obsolete_reason"] == "old"
+        assert gone_row["obsoleted_at"]
+        bad = await http_client.get("/api/v1/memories?obsolete=bogus")
+        assert bad.status_code == 400
+
+
 class TestMemoryAPIRestore:
     """Test POST /api/v1/memories/{id}/restore against the obsolete memory contract."""
 

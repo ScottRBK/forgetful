@@ -208,7 +208,8 @@ List memories with pagination, sorting, and filtering.
 | `updated_from` | string | - | Inclusive updated-at floor, ISO 8601 with timezone |
 | `updated_to` | string | - | Inclusive updated-at ceiling, ISO 8601 with timezone |
 | `tags` | string | - | Comma-separated tags |
-| `include_obsolete` | bool | false | Include obsolete memories |
+| `include_obsolete` | bool | false | Include obsolete memories (maps to `obsolete=all` when `obsolete` is absent) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Takes precedence over `include_obsolete` |
 
 Sorting is deterministic. Supported `sort_by` values are `created_at`, `updated_at`,
 `importance`, `title` and `project_name`. `title` and `project_name` order by raw UTF-8
@@ -1409,6 +1410,7 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
 | `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when `obsolete` is absent |
 
 **Node Types** (9):
 

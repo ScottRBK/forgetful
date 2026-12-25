@@ -624,6 +624,7 @@ class MemoryService:
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -661,6 +662,7 @@ class MemoryService:
             offset=offset,
             project_ids=project_ids,
             include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
             sort_by=sort_by,
             sort_order=sort_order,
             tags=tags,
@@ -677,6 +679,8 @@ class MemoryService:
             user_id: UUID,
             memory_ids: list[int],
             project_ids: list[int] | None = None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links touching any of ``memory_ids``, for graph overview edges.
 
@@ -689,6 +693,8 @@ class MemoryService:
             user_id=user_id,
             memory_ids=memory_ids,
             project_ids=project_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
     async def list_titles_by_ids(

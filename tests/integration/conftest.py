@@ -546,6 +546,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         offset: int = 0,
         project_ids: list[int] | None = None,
         include_obsolete: bool = False,
+        obsolete_only: bool = False,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         tags: list[str] | None = None,
@@ -572,7 +573,9 @@ class InMemoryMemoryRepository(MemoryRepository):
         memories = list(user_memories.values())
 
         # Filter obsolete memories unless include_obsolete is True
-        if not include_obsolete:
+        if obsolete_only:
+            memories = [m for m in memories if m.is_obsolete]
+        elif not include_obsolete:
             memories = [m for m in memories if not m.is_obsolete]
 
         # Apply project filter if provided
@@ -618,6 +621,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links touching any of ``memory_ids``, both ends inside the filtered set."""
         if not memory_ids:
@@ -626,7 +631,10 @@ class InMemoryMemoryRepository(MemoryRepository):
         wanted = set(memory_ids)
 
         def visible(memory) -> bool:
-            if memory.is_obsolete:
+            if obsolete_only:
+                if not memory.is_obsolete:
+                    return False
+            elif not include_obsolete and memory.is_obsolete:
                 return False
             if project_ids:
                 return any(pid in memory.project_ids for pid in project_ids)
