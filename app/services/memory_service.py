@@ -6,7 +6,7 @@ This service implements the primary functionality for the Forgetful Memory Syste
     - Memory updates
     - Manual linking between memories
     - Retrieval with project associations
-    - Usage tracking on read paths (forgetful-hulkito fork)
+    - Usage tracking on read paths
 """
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -16,6 +16,7 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import InvalidStateTransitionError, NotFoundError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     LinkedMemory,
     Memory,
@@ -99,6 +100,11 @@ class MemoryService:
         Returns:
             MemoryQueryResults with primary memories, linked memories, and metadata
         """
+        obsolete_mode = memory_query.obsolete
+        if obsolete_mode is None:
+            obsolete_mode = "all" if memory_query.include_obsolete else "active"
+        include_obsolete = obsolete_mode in ("all", "obsolete")
+        obsolete_only = obsolete_mode == "obsolete"
         logger.info("querying primary memories", extra={"query": memory_query.query})
         scored = await self.memory_repo.search_scored(
             user_id=user_id,
@@ -108,6 +114,8 @@ class MemoryService:
             importance_threshold=memory_query.importance_threshold,
             project_ids=memory_query.project_ids,
             exclude_ids=None,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
         primary_memories = [m for m, _ in scored]
         score_by_id = {m.id: s for m, s in scored}
@@ -126,6 +134,8 @@ class MemoryService:
                 primary_memories=primary_memories,
                 max_links_per_primary=memory_query.max_links_per_primary,
                 project_ids=linked_memory_projects,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             logger.info("linked memory query completed", extra={"number of linked memories": len(linked_memories)})
 
@@ -344,7 +354,6 @@ class MemoryService:
             proposed_data = existing_memory.model_dump(include=set(MemoryCreate.model_fields))
             updates = updated_memory.model_dump(exclude_unset=True)
             # Explicit nulls were removed before provenance and change detection.
-            # skill_ids retains its existing repository limitation (issue #96).
             relationships = {"project_ids", "code_artifact_ids", "document_ids", "file_ids"}
             proposed_data.update({
                 key: value for key, value in updates.items()
@@ -426,6 +435,12 @@ class MemoryService:
             "memory_id": memory_id,
             "user_id": user_id,
         })
+
+        # Validate before the lookup so a bad reason yields one field-naming
+        # message on every surface instead of a not-found error masking it
+        # (or, on SQLite, the value being silently stored/coerced).
+        if not isinstance(reason, str):
+            raise ValueError("reason: must be a string")
 
         # Get memory before marking obsolete for snapshot
         memory = await self.memory_repo.get_memory_by_id(
@@ -554,12 +569,16 @@ class MemoryService:
             self,
             user_id: UUID,
             memory_id: int,
+            track_access: bool = True,
     ) -> Memory | None:
         """Retrieve a single memory by id.
 
         Args:
             user_id: User Id
             memory_id: Memory id to retrieve
+            track_access: When False, skips emitting READ events so admin, audit, or
+                inspection reads do not increment access_count or reset last_accessed_at
+                when ACTIVITY_TRACK_READS is enabled.
 
         Returns:
             Memory object or None if not found
@@ -570,7 +589,7 @@ class MemoryService:
         )
 
         # Emit read event (opt-in via ACTIVITY_TRACK_READS)
-        if settings.ACTIVITY_TRACK_READS and self._event_bus and memory:
+        if track_access and settings.ACTIVITY_TRACK_READS and self._event_bus and memory:
             await self._emit_event(
                 user_id=user_id,
                 entity_type=EntityType.MEMORY,
@@ -624,6 +643,7 @@ class MemoryService:
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -661,6 +681,7 @@ class MemoryService:
             offset=offset,
             project_ids=project_ids,
             include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
             sort_by=sort_by,
             sort_order=sort_order,
             tags=tags,
@@ -677,6 +698,8 @@ class MemoryService:
             user_id: UUID,
             memory_ids: list[int],
             project_ids: list[int] | None = None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links touching any of ``memory_ids``, for graph overview edges.
 
@@ -689,6 +712,32 @@ class MemoryService:
             user_id=user_id,
             memory_ids=memory_ids,
             project_ids=project_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection."""
+        return await self.memory_repo.list_graph_entries(
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+            project_ids=project_ids,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
     async def list_titles_by_ids(
@@ -830,6 +879,8 @@ class MemoryService:
             primary_memories: list[Memory],
             max_links_per_primary: int,
             project_ids: list[int] | None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[LinkedMemory]:
         """Fetch linked memories for each primary result
 
@@ -851,6 +902,8 @@ class MemoryService:
                     user_id=user_id,
                     project_ids=project_ids,
                     max_links=max_links_per_primary,
+                    include_obsolete=include_obsolete,
+                    obsolete_only=obsolete_only,
                 )
 
                 for linked_memory in links:

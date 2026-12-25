@@ -1,10 +1,145 @@
 """Pydantic models for graph visualization and subgraph traversal.
 
-Used by the /api/v1/graph/subgraph endpoint.
+Used by the /api/v1/graph/subgraph endpoint and by the narrow
+projection queries behind the compact graph response.
 """
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class GraphProjectionEntry(BaseModel):
+    """One node row selected for the compact graph projection.
+
+    Only the columns the compact payload ships are present: identity,
+    label, the painted/projected ``data`` fields (``importance``,
+    ``project_id``, ``plan_id``) and, for memories, the relation id
+    lists the edge builders need as endpoints. Everything else (full
+    content, embeddings, tags, timestamps) is never selected.
+    """
+
+    id: int
+    label: str
+    importance: int | None = None
+    project_id: int | None = None
+    plan_id: int | None = None
+    is_obsolete: bool = False
+    obsolete_reason: str | None = None
+    obsoleted_at: datetime | None = None
+    superseded_by: int | None = None
+    updated_at: datetime | None = None
+    project_ids: list[int] = Field(default_factory=list)
+    document_ids: list[int] = Field(default_factory=list)
+    code_artifact_ids: list[int] = Field(default_factory=list)
+    file_ids: list[int] = Field(default_factory=list)
+    skill_ids: list[int] = Field(default_factory=list)
+
+
+def _patch_node(node_type: str, entity_id: int, label: str, data: dict[str, Any]) -> dict[str, Any]:
+    return {"id": f"{node_type}_{entity_id}", "type": node_type, "label": label, "data": data}
+
+
+def _patch_edge(edge_type: str, source: str, target: str) -> dict[str, Any]:
+    # Graph edge ids are owner-first, except same-type links which
+    # canonicalise on the numeric id pair (memory_link,
+    # entity_relationship), matching the graph assembly.
+    if source.rpartition("_")[0] == target.rpartition("_")[0]:
+        def sort_key(node_id: str):
+            prefix, _, suffix = node_id.rpartition("_")
+            return (prefix, int(suffix)) if suffix.isdigit() else (prefix, suffix)
+
+        source, target = sorted((source, target), key=sort_key)
+    return {"id": f"{source}_{target}", "source": source, "target": target, "type": edge_type}
+
+
+def _patch_timestamp(value: Any) -> Any:
+    if isinstance(value, str) and value.endswith("Z"):
+        return value[:-1] + "+00:00"
+    return value
+
+
+def build_graph_patch(
+    entity_type: str, entity_id: int, action: str, snapshot: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Compact node/edge triples a client can apply without a refetch.
+
+    Built from the event snapshot alone: the node in compact graph
+    shape plus every edge derivable from the snapshot's own relation
+    fields. Anything not derivable that way (reverse associations)
+    is left to the client's next fetch. Returns None for actions and
+    entity types with nothing patchable; deletions carry only the
+    removed edge for link-like events, since the entity removal is
+    already named by the event's own type and id.
+    """
+    if action not in ("created", "updated", "deleted"):
+        return None
+    snap = snapshot or {}
+    if entity_type == "link":
+        source_id, target_id = snap.get("source_id"), snap.get("target_id")
+        if source_id is None or target_id is None:
+            return None
+        return {"node": None, "edges": [_patch_edge("memory_link", f"memory_{source_id}", f"memory_{target_id}")]}
+    if entity_type == "entity_relationship":
+        source_id = snap.get("source_entity_id")
+        target_id = snap.get("target_entity_id")
+        if source_id is None or target_id is None:
+            return None
+        edge = _patch_edge("entity_relationship", f"entity_{source_id}", f"entity_{target_id}")
+        if snap.get("relationship_type") is not None:
+            edge["data"] = {"relationship_type": snap["relationship_type"]}
+        return {"node": None, "edges": [edge]}
+    if action == "deleted":
+        return None
+    node: dict[str, Any] | None = None
+    edges: list[dict[str, Any]] = []
+    if entity_type == "memory":
+        data: dict[str, Any] = {}
+        if snap.get("importance") is not None:
+            data["importance"] = snap["importance"]
+        data["is_obsolete"] = bool(snap.get("is_obsolete", False))
+        data["project_ids"] = list(snap.get("project_ids") or [])
+        for field in ("obsolete_reason", "obsoleted_at", "superseded_by", "updated_at"):
+            if snap.get(field) is not None:
+                data[field] = _patch_timestamp(snap[field])
+        node = _patch_node("memory", entity_id, str(snap.get("title") or ""), data)
+        for linked_id in snap.get("linked_memory_ids") or []:
+            edges.append(_patch_edge("memory_link", f"memory_{entity_id}", f"memory_{linked_id}"))
+        for project_id in snap.get("project_ids") or []:
+            edges.append(_patch_edge("memory_project", f"memory_{entity_id}", f"project_{project_id}"))
+        for field, edge_type, target_type in (
+            ("document_ids", "memory_document", "document"),
+            ("code_artifact_ids", "memory_code_artifact", "code_artifact"),
+            ("file_ids", "memory_file", "file"),
+            ("skill_ids", "memory_skill", "skill"),
+        ):
+            for target_id in snap.get(field) or []:
+                edges.append(_patch_edge(edge_type, f"memory_{entity_id}", f"{target_type}_{target_id}"))
+    elif entity_type == "entity":
+        project_ids = list(snap.get("project_ids") or [])
+        node = _patch_node("entity", entity_id, str(snap.get("name") or ""), {"project_ids": project_ids})
+        for project_id in project_ids:
+            edges.append(_patch_edge("entity_project", f"entity_{entity_id}", f"project_{project_id}"))
+    elif entity_type == "project":
+        node = _patch_node("project", entity_id, str(snap.get("name") or ""), {})
+    elif entity_type in ("document", "code_artifact", "file", "skill", "plan"):
+        label_field = "filename" if entity_type == "file" else "name" if entity_type == "skill" else "title"
+        data = {}
+        if entity_type == "skill" and snap.get("importance") is not None:
+            data["importance"] = snap["importance"]
+        if snap.get("project_id") is not None:
+            data["project_id"] = snap["project_id"]
+            edges.append(_patch_edge(f"{entity_type}_project", f"{entity_type}_{entity_id}", f"project_{snap['project_id']}"))
+        node = _patch_node(entity_type, entity_id, str(snap.get(label_field) or ""), data)
+    elif entity_type == "task":
+        data = {}
+        if snap.get("plan_id") is not None:
+            data["plan_id"] = snap["plan_id"]
+            edges.append(_patch_edge("plan_task", f"plan_{snap['plan_id']}", f"task_{entity_id}"))
+        node = _patch_node("task", entity_id, str(snap.get("title") or ""), data)
+    if node is None:
+        return None
+    return {"node": node, "edges": edges}
 
 
 class SubgraphNode(BaseModel):

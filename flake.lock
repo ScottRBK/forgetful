@@ -36,6 +36,36 @@
         "type": "github"
       }
     },
+    "forgetful-ui": {
+      "inputs": {
+        "flake-compat": [
+          "flake-compat"
+        ],
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "git-hooks-nix": [
+          "git-hooks-nix"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798178968,
+        "narHash": "sha256-WfvaY798Ouhc7IpQuWGanjBw2Fo9qowHpZRMDVYLtN4=",
+        "owner": "twstagg",
+        "repo": "forgetful-ui",
+        "rev": "22e15bee9bef1b932b45a28c9e7e4e849212d89d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "twstagg",
+        "ref": "integration/ui-all-contributors",
+        "repo": "forgetful-ui",
+        "type": "github"
+      }
+    },
     "git-hooks-nix": {
       "inputs": {
         "flake-compat": [
@@ -125,6 +155,7 @@
       "inputs": {
         "flake-compat": "flake-compat",
         "flake-parts": "flake-parts",
+        "forgetful-ui": "forgetful-ui",
         "git-hooks-nix": "git-hooks-nix",
         "nixpkgs": "nixpkgs",
         "pyproject-build-systems": "pyproject-build-systems",

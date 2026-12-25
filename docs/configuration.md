@@ -1327,8 +1327,11 @@ ENFORCE_ENV_OVERWRITE=true
 - **Description**: Accept writes on the REST API and report that on `GET /.well-known`
 - **Values**: `true`, `false`
 - **Note**: While it is `false`, every REST write is refused with HTTP 403 and
-  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so a
-  refused request writes no row, runs no write plugin and records no activity. Reads keep working.
+  `{"error": "Writes are disabled on this instance"}` before the request reaches a service, so the
+  refused request itself writes no row, runs no write plugin and records no activity. Reads keep
+  working, including their telemetry: with `ACTIVITY_TRACK_READS` enabled, a search still records
+  a queried activity event and a single-memory read records a read event. The flag prevents
+  content mutation over REST; it is not a guarantee of an untouched database.
   The flag gates the REST routes only and is not a security boundary: `/mcp` is served on the
   same HTTP listener and is not gated, so with authentication disabled anyone who can reach the
   server can still write through MCP. MCP tool calls and the CLI are exempt by design. Operators
@@ -1387,7 +1390,7 @@ They live on the `Memory` model. On upstream they increment only when
 `memory.read` / `memory.queried` events fire (`get_memory` / `query_memory`),
 which requires `ACTIVITY_TRACK_READS=true` and a wired EventBus
 (default `ACTIVITY_TRACK_READS=false` → counters stay 0).
-REST listing does not emit those events.
+REST listing does not emit those events. Individual reads can also opt out via `get_memory(track_access=False)` (MCP) or `GET /api/v1/memories/{id}?track_access=false` (REST).
 `ACTIVITY_TRACK_READS` still also controls activity-log *events*.
 
 ### SSE Streaming Configuration
@@ -1409,6 +1412,26 @@ REST listing does not emit those events.
 - **Behavior**: Any client-provided value above this cap is silently clamped; values at or below are passed through unchanged. A value of `0` is clamped up to `1` for `/graph/subgraph`.
 - **Note**: Before this setting was introduced the cap was hardcoded to `500`, which excluded older memories from the full graph visualization on larger knowledge bases.
 - **Example**: `MAX_GRAPH_LIMIT=5000`
+
+## Web UI Configuration
+
+These settings control the built-in web UI. It is served only when Forgetful runs as an HTTP
+server; a STDIO run never mounts it.
+
+### `UI_ENABLED`
+- **Default**: `false`
+- **Description**: Master feature flag for the web UI
+- **Values**: `true`, `false`
+- **Behavior**: When disabled, nothing is mounted and no `/ui` route is registered, so the server behaves exactly as it did before the feature existed. When enabled, the bundle is served at `/ui/`. If enabled with no bundle present, the server logs a warning and mounts nothing rather than serving 404s from an empty directory.
+- **Example**: `UI_ENABLED=true`
+
+### `UI_DIST_DIR`
+- **Default**: empty
+- **Description**: Bundle directory override, for serving a hand-built `dist/` during UI development
+- **Behavior**: Empty means the copy shipped as package data at `app/web/ui`, which is what a wheel and the Nix package both provide. Only relevant when `UI_ENABLED=true`.
+- **Example**: `UI_DIST_DIR=/home/me/forgetful-ui/dist`
+
+See [ui.md](ui.md) for the `/ui/` prefix contract and what a reverse proxy must forward.
 
 ### Example Configuration
 
@@ -1448,6 +1471,14 @@ ACTIVITY_TRACK_READS=false
 - **Description**: Execution providers for the local FastEmbed embedding model
 - **Note**: Only used when `EMBEDDING_PROVIDER=FastEmbed`. Empty keeps FastEmbed's default provider selection. Same runtime requirements as [`RERANKING_ONNX_PROVIDERS`](#reranking_onnx_providers)
 - **Example**: `EMBEDDING_ONNX_PROVIDERS=DmlExecutionProvider,CPUExecutionProvider`
+
+### `EMBEDDING_QUERY_INSTRUCTION`
+- **Default**: (empty string)
+- **Description**: Template applied to search queries before they are embedded. Empty leaves the query unchanged, which is correct for the checkpoints most deployments use.
+- **Format**: A non-empty template must contain the literal `{query}` placeholder. It is replaced by literal substitution, so a query containing braces is sent as written. A template without `{query}` is rejected at startup rather than sent with the query dropped.
+- **Scope**: This is text composition performed by Forgetful, not a provider feature; the embedding provider receives the composed string as an ordinary input. It is configured per embedding checkpoint, because checkpoints differ in whether they were trained with an instruction prefix.
+- **Query side only**: Only the embedding query path is composed. Stored documents are embedded raw, so enabling or changing this setting needs no re-embedding. The reranker also receives the raw query and must not be given the composed text.
+- **Example**: a Qwen3 embedding checkpoint expects `Instruct: <task>` and `Query: <query>` on separate lines. In Bash: `EMBEDDING_QUERY_INSTRUCTION=$'Instruct: Retrieve relevant memories\nQuery: {query}'`
 
 ### `DENSE_SEARCH_CANDIDATES`
 - **Default**: `50`

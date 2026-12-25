@@ -10,6 +10,7 @@ from app.config.logging_config import logging
 from app.exceptions import NotFoundError
 from app.models.code_artifact_models import CodeArtifact
 from app.models.document_models import Document
+from app.models.graph_models import GraphProjectionEntry
 from app.models.skill_bundle_models import (
     CreatedBundleResource,
     CreatedSkillBundle,
@@ -51,7 +52,10 @@ from app.repositories.postgres.resource_rows import (
 )
 from app.repositories.skill_bundle_export import read_bodies, read_bundle
 from app.utils.bundle_validation import safe_bundle_validation
-from app.utils.embedding_helpers import build_skill_embedding_text
+from app.utils.embedding_helpers import (
+    build_skill_embedding_text,
+    generate_query_embedding,
+)
 from app.utils.skill_markdown import format_bundle_skill_markdown
 
 logger = logging.getLogger(__name__)
@@ -238,6 +242,33 @@ class PostgresSkillRepository:
                 },
             )
             raise
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow skill rows (id, name, project_id, importance) for compact."""
+        from sqlalchemy import func
+
+        conditions = [SkillsTable.user_id == user_id]
+        if project_id is not None:
+            conditions.append(SkillsTable.project_id == project_id)
+        stmt = (
+            select(SkillsTable.id, SkillsTable.name, SkillsTable.project_id, SkillsTable.importance)
+            .where(*conditions)
+            .order_by(SkillsTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(SkillsTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2], importance=r[3]) for r in rows], total or 0
 
     async def list_skills_page(
         self,
@@ -435,7 +466,10 @@ class PostgresSkillRepository:
             List of SkillSummary ranked by relevance
         """
         try:
-            query_embedding = await self.embedding_adapter.generate_embedding(query)
+            query_embedding = await generate_query_embedding(
+                self.embedding_adapter,
+                text=query,
+            )
 
             # Fetch more candidates if reranking is enabled
             candidates_k = k * 3 if self.rerank_adapter is not None else k
@@ -462,6 +496,7 @@ class PostgresSkillRepository:
             # Apply cross-encoder reranking if available
             if self.rerank_adapter is not None and len(skills) > k:
                 documents = [s.description for s in skills]
+                # The query instruction is embedding-only; rerankers receive the raw query.
                 ranked = await self.rerank_adapter.rerank(
                     query=query, documents=documents,
                 )

@@ -6,6 +6,32 @@ Tests the /api/v1/documents endpoints.
 import pytest
 
 
+class TestDocumentDetailProvenance:
+    """Detail responses carry the provenance fields records already hold."""
+
+    @pytest.mark.asyncio
+    async def test_detail_carries_provenance_fields(self, http_client):
+        payload = {
+            "title": "Provenance Document",
+            "description": "A document with provenance",
+            "content": "Document content with enough text to be valid.",
+            "document_type": "analysis",
+            "tags": ["test"],
+            "source_url": "https://example.test/doc",
+            "confidence": 0.5,
+            "encoding_agent": "doc-encoder",
+        }
+        created = await http_client.post("/api/v1/documents", json=payload)
+        assert created.status_code == 201, created.text
+        doc_id = created.json()["id"]
+        detail = await http_client.get(f"/api/v1/documents/{doc_id}")
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        assert body["source_url"] == "https://example.test/doc"
+        assert body["confidence"] == 0.5
+        assert body["encoding_agent"] == "doc-encoder"
+
+
 class TestDocumentAPIList:
     """Test GET /api/v1/documents endpoint."""
 

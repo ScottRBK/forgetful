@@ -27,7 +27,12 @@ from app.models.memory_models import (
     MemoryUpdate,
 )
 from app.models.write_plugin_models import MemoryLinkResult
-from app.routes.api.params import parse_int_list_param, parse_int_param, parse_path_int
+from app.routes.api.params import (
+    parse_bool_param,
+    parse_int_list_param,
+    parse_int_param,
+    parse_path_int,
+)
 from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     MemoryCreateWriteResponse,
@@ -85,6 +90,8 @@ def register(mcp: FastMCP):
             updated_to: Inclusive updated-at ceiling, ISO 8601 with timezone (optional)
             tags: Comma-separated tags (optional)
             include_obsolete: Include obsolete memories (default false)
+            obsolete: active (default), all, or obsolete only. Takes
+                      precedence over include_obsolete when supplied.
         """
         try:
             user = await get_user_from_request(request, mcp)
@@ -159,8 +166,20 @@ def register(mcp: FastMCP):
         tags_raw = params.get("tags")
         tags = [t.strip() for t in tags_raw.split(",") if t.strip()] if tags_raw else None
 
-        # Parse include_obsolete
-        include_obsolete = params.get("include_obsolete", "false").lower() == "true"
+        # Parse obsolete filter: explicit param wins, legacy
+        # include_obsolete=true maps to "all".
+        obsolete_filter = params.get("obsolete")
+        if obsolete_filter is not None and obsolete_filter not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {obsolete_filter}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+        if obsolete_filter is None:
+            obsolete_filter = (
+                "all" if params.get("include_obsolete", "false").lower() == "true" else "active"
+            )
+        include_obsolete = obsolete_filter in ("all", "obsolete")
+        obsolete_only = obsolete_filter == "obsolete"
 
         q = params.get("q")
         if q == "":
@@ -192,6 +211,7 @@ def register(mcp: FastMCP):
             offset=offset,
             project_ids=project_ids,
             include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
             sort_by=sort_by,
             sort_order=sort_order,
             tags=tags,
@@ -247,6 +267,7 @@ def register(mcp: FastMCP):
 
         try:
             memory_id = parse_path_int(request, "memory_id")
+            track_access = parse_bool_param(request.query_params, "track_access", True)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
@@ -254,6 +275,7 @@ def register(mcp: FastMCP):
             memory = await mcp.memory_service.get_memory(
                 user_id=user.id,
                 memory_id=memory_id,
+                track_access=track_access,
             )
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
@@ -291,6 +313,8 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=503)
         except ValidationError:
             return JSONResponse({"error": "Invalid memory write candidate"}, status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         memory = write_result.memory
         similar_memories = write_result.similar_memories
         obsolete_matches = await mcp.memory_service.find_obsolete_matches(
@@ -306,6 +330,7 @@ def register(mcp: FastMCP):
             code_artifact_ids=memory.code_artifact_ids,
             document_ids=memory.document_ids,
             file_ids=memory.file_ids,
+            skill_ids=memory.skill_ids,
             similar_memories=similar_memories,
             obsolete_matches=obsolete_matches,
             plugin_warnings=write_result.plugin_warnings,
@@ -349,6 +374,8 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=503)
         except ValidationError:
             return JSONResponse({"error": "Invalid memory write candidate"}, status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         except NotFoundError:
             return JSONResponse({"error": "Memory not found"}, status_code=404)
 
@@ -377,7 +404,12 @@ def register(mcp: FastMCP):
         try:
             body = await request.body()
             obsolete = MemoryObsoleteRequest.model_validate_json(body or b"{}", strict=True)
-        except ValidationError:
+        except ValidationError as exc:
+            # A bad reason gets the service's field-naming message verbatim,
+            # so REST and the agent interface answer identically. Every
+            # other malformed body keeps the generic message.
+            if any(error.get("loc") == ("reason",) for error in exc.errors()):
+                return JSONResponse({"error": "reason: must be a string"}, status_code=400)
             return JSONResponse({
                 "error": "Invalid obsolete request: expected a JSON object with a string reason "
                          "and an integer or null superseded_by",
@@ -394,6 +426,10 @@ def register(mcp: FastMCP):
             return JSONResponse({"error": str(exc)}, status_code=400)
         except WritePluginUnavailableError as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except NotFoundError:
+            return JSONResponse({"error": "Memory not found"}, status_code=404)
 
         if not result.success:
             return JSONResponse({"error": "Memory not found"}, status_code=404)

@@ -19,6 +19,7 @@ from app.models.activity_models import (
     ActorType,
     EntityType,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     VALID_PLAN_TRANSITIONS,
     ExternalRef,
@@ -161,6 +162,19 @@ class PlanService:
         )
         logger.info("plans retrieved", extra={"count": len(plans)})
         return plans
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow plan rows for the compact graph projection."""
+        return await self.plan_repo.list_graph_entries(
+            user_id=user_id, project_id=project_id, limit=limit, offset=offset,
+        )
 
     async def list_plans_page(
         self,

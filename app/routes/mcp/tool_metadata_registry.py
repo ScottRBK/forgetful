@@ -250,6 +250,14 @@ def register_memory_tools_metadata(
                     "example": [4],
                 },
                 {
+                    "name": "skill_ids",
+                    "type": "Optional[List[int]]",
+                    "description": "Existing skill IDs to link (optional). Skills must belong to the current user; unknown IDs fail with not found",
+                    "required": False,
+                    "default": None,
+                    "example": [4],
+                },
+                {
                     "name": "source_repo",
                     "type": "Optional[str]",
                     "description": "Repository/project source (e.g., 'owner/repo') for provenance tracking",
@@ -521,6 +529,14 @@ def register_memory_tools_metadata(
                     "example": [4],
                 },
                 {
+                    "name": "skill_ids",
+                    "type": "Optional[List[int]]",
+                    "description": "New skill IDs - replaces existing links (optional). Empty list clears all skill links",
+                    "required": False,
+                    "default": None,
+                    "example": [4],
+                },
+                {
                     "name": "source_repo",
                     "type": "Optional[str]",
                     "description": "New repository/project source. Unchanged if null.",
@@ -686,6 +702,17 @@ def register_memory_tools_metadata(
                     "example": 42,
                 },
                 {
+                    "name": "track_access",
+                    "type": "bool",
+                    "description": (
+                        "When false, skips read-event and usage-counter tracking "
+                        "(for inspection or audit reads). Default true."
+                    ),
+                    "required": False,
+                    "default": True,
+                    "example": False,
+                },
+                {
                     "name": "ctx",
                     "type": "Context",
                     "description": "FastMCP Context (automatically injected)",
@@ -695,6 +722,7 @@ def register_memory_tools_metadata(
             "returns": "Complete Memory object with all fields",
             "examples": [
                 'execute_forgetful_tool("get_memory", {"memory_id": 42})',
+                'execute_forgetful_tool("get_memory", {"memory_id": 42, "track_access": False})',
             ],
             "tags": ["memory", "retrieve", "read"],
         },

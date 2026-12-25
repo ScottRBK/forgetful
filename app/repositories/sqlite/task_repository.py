@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from app.config.logging_config import logging
 from app.exceptions import ConflictError, NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Criterion,
     CriterionCreate,
@@ -95,24 +96,26 @@ class SqliteTaskRepository:
             result = await session.execute(stmt)
             tasks_orm = result.scalars().all()
 
+            # One batched lookup for every dependency target, not one per edge.
+            # Missing or inaccessible targets stay absent, so they still block.
+            dep_states: dict[int, str] = {}
+            all_dep_ids = {d.depends_on_task_id for t in tasks_orm for d in t.depends_on}
+            if all_dep_ids:
+                dep_stmt = select(TasksTable.id, TasksTable.state).where(
+                    TasksTable.user_id == str(user_id),
+                    TasksTable.id.in_(sorted(all_dep_ids)),
+                )
+                dep_result = await session.execute(dep_stmt)
+                dep_states = dict(dep_result.all())
+
             summaries = []
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
                 dep_ids = [d.depends_on_task_id for d in t.depends_on]
-                # blocked = has unmet deps (any dep not done)
-                blocked = False
-                if dep_ids:
-                    for dep_id in dep_ids:
-                        dep_stmt = select(TasksTable.state).where(
-                            TasksTable.user_id == str(user_id),
-                            TasksTable.id == dep_id,
-                        )
-                        dep_result = await session.execute(dep_stmt)
-                        dep_state = dep_result.scalar_one_or_none()
-                        if dep_state != TaskState.DONE.value:
-                            blocked = True
-                            break
+                blocked = any(
+                    dep_states.get(dep_id) != TaskState.DONE.value for dep_id in dep_ids
+                )
 
                 summaries.append(TaskSummary(
                     id=t.id,
@@ -280,23 +283,24 @@ class SqliteTaskRepository:
             result = await session.execute(stmt)
             tasks_orm = result.scalars().all()
 
+            dep_states: dict[int, str] = {}
+            all_dep_ids = {d.depends_on_task_id for t in tasks_orm for d in t.depends_on}
+            if all_dep_ids:
+                dep_stmt = select(TasksTable.id, TasksTable.state).where(
+                    TasksTable.user_id == str(user_id),
+                    TasksTable.id.in_(sorted(all_dep_ids)),
+                )
+                dep_result = await session.execute(dep_stmt)
+                dep_states = dict(dep_result.all())
+
             summaries = []
             for t in tasks_orm:
                 criteria_met = sum(1 for c in t.criteria if c.met)
                 criteria_total = len(t.criteria)
                 dep_ids = [d.depends_on_task_id for d in t.depends_on]
-                blocked = False
-                if dep_ids:
-                    for dep_id in dep_ids:
-                        dep_stmt = select(TasksTable.state).where(
-                            TasksTable.user_id == str(user_id),
-                            TasksTable.id == dep_id,
-                        )
-                        dep_result = await session.execute(dep_stmt)
-                        dep_state = dep_result.scalar_one_or_none()
-                        if dep_state != TaskState.DONE.value:
-                            blocked = True
-                            break
+                blocked = any(
+                    dep_states.get(dep_id) != TaskState.DONE.value for dep_id in dep_ids
+                )
 
                 summaries.append(TaskSummary(
                     id=t.id,
@@ -489,6 +493,35 @@ class SqliteTaskRepository:
             return [Criterion.model_validate(c) for c in result.scalars().all()]
 
     # ---- Dependencies ----
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        plan_ids: list[int] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow task rows (id, title, plan_id) for compact."""
+        if plan_ids is not None and len(plan_ids) == 0:
+            return [], 0
+        conditions = [TasksTable.user_id == str(user_id)]
+        if plan_ids is not None:
+            conditions.append(TasksTable.plan_id.in_(plan_ids))
+        stmt = (
+            select(TasksTable.id, TasksTable.title, TasksTable.plan_id)
+            .where(*conditions)
+            .order_by(TasksTable.created_at.asc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(TasksTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [
+            GraphProjectionEntry(id=r[0], label=r[1], plan_id=r[2]) for r in rows
+        ], total or 0
 
     async def list_titles_by_ids(
         self,

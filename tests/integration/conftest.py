@@ -42,6 +42,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -265,14 +266,18 @@ class InMemoryMemoryRepository(MemoryRepository):
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Mock semantic search - returns memories sorted by importance"""
         user_memories = self._memories.get(user_id, {})
 
         memories = list(user_memories.values())
 
-        # Filter out obsolete memories (soft delete)
-        memories = [m for m in memories if not m.is_obsolete]
+        if obsolete_only:
+            memories = [m for m in memories if m.is_obsolete]
+        elif not include_obsolete:
+            memories = [m for m in memories if not m.is_obsolete]
 
         # Apply filters
         if importance_threshold:
@@ -300,6 +305,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ):
         from app.models.memory_models import MemoryScore
 
@@ -311,6 +318,8 @@ class InMemoryMemoryRepository(MemoryRepository):
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
         return [
             (m, MemoryScore(memory_id=m.id, similarity=1.0 - 0.01 * i))
@@ -462,6 +471,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         memory_id: int,
         project_ids: list[int] | None,
         max_links: int = 5,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         """Get linked memories (1-hop neighbors)"""
         linked_ids = self._links.get(memory_id, set())
@@ -470,8 +481,10 @@ class InMemoryMemoryRepository(MemoryRepository):
         for linked_id in linked_ids:
             memory = await self.get_memory_by_id(user_id, linked_id)
             if memory:
-                # Filter out obsolete memories (soft delete)
-                if memory.is_obsolete:
+                if obsolete_only:
+                    if not memory.is_obsolete:
+                        continue
+                elif not include_obsolete and memory.is_obsolete:
                     continue
 
                 # Apply project filter if specified
@@ -546,6 +559,7 @@ class InMemoryMemoryRepository(MemoryRepository):
         offset: int = 0,
         project_ids: list[int] | None = None,
         include_obsolete: bool = False,
+        obsolete_only: bool = False,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         tags: list[str] | None = None,
@@ -572,7 +586,9 @@ class InMemoryMemoryRepository(MemoryRepository):
         memories = list(user_memories.values())
 
         # Filter obsolete memories unless include_obsolete is True
-        if not include_obsolete:
+        if obsolete_only:
+            memories = [m for m in memories if m.is_obsolete]
+        elif not include_obsolete:
             memories = [m for m in memories if not m.is_obsolete]
 
         # Apply project filter if provided
@@ -618,6 +634,8 @@ class InMemoryMemoryRepository(MemoryRepository):
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links touching any of ``memory_ids``, both ends inside the filtered set."""
         if not memory_ids:
@@ -626,7 +644,10 @@ class InMemoryMemoryRepository(MemoryRepository):
         wanted = set(memory_ids)
 
         def visible(memory) -> bool:
-            if memory.is_obsolete:
+            if obsolete_only:
+                if not memory.is_obsolete:
+                    return False
+            elif not include_obsolete and memory.is_obsolete:
                 return False
             if project_ids:
                 return any(pid in memory.project_ids for pid in project_ids)
@@ -644,6 +665,48 @@ class InMemoryMemoryRepository(MemoryRepository):
                 if visible(source) and visible(target):
                     links.append((source_id, target_id))
         return links
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        memories, total = await self.list_memories(
+            user_id,
+            limit=limit if limit is not None else 10**9,
+            offset=offset,
+            project_ids=project_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
+            sort_by=sort_by,
+            sort_order=sort_order,
+        )
+        return [
+            GraphProjectionEntry(
+                id=m.id,
+                label=m.title,
+                importance=m.importance,
+                is_obsolete=m.is_obsolete,
+                obsolete_reason=m.obsolete_reason,
+                obsoleted_at=m.obsoleted_at,
+                superseded_by=m.superseded_by,
+                updated_at=m.updated_at,
+                project_ids=sorted(m.project_ids or []),
+                document_ids=sorted(m.document_ids or []),
+                code_artifact_ids=sorted(m.code_artifact_ids or []),
+                file_ids=sorted(m.file_ids or []),
+                skill_ids=sorted(m.skill_ids or []),
+            )
+            for m in memories
+        ], total
 
     async def list_titles_by_ids(
         self, user_id: UUID, memory_ids: list[int],
@@ -801,6 +864,19 @@ class InMemoryProjectRepository(ProjectRepository):
         self._project_memories: dict[
             int, set[int],
         ] = {}  # project_id -> set of memory_ids
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        projects, total = await self.list_projects_page(
+            user_id, limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [GraphProjectionEntry(id=p.id, label=p.name) for p in projects], total
 
     async def list_projects(
         self,
@@ -1025,6 +1101,24 @@ class InMemoryCodeArtifactRepository(CodeArtifactRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        artifacts, total = await self.list_code_artifacts_page(
+            user_id, project_id=project_id,
+            limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [
+            GraphProjectionEntry(id=a.id, label=a.title, project_id=a.project_id)
+            for a in artifacts
+        ], total
+
     async def list_titles_by_ids(
         self, user_id: UUID, artifact_ids: list[int],
     ) -> list[CodeArtifactTitleEntry]:
@@ -1174,6 +1268,24 @@ class InMemoryDocumentRepository(DocumentRepository):
         rows = await self.list_documents(user_id=user_id, project_id=project_id, document_type=document_type, tags=tags)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        documents, total = await self.list_documents_page(
+            user_id, project_id=project_id,
+            limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [
+            GraphProjectionEntry(id=d.id, label=d.title, project_id=d.project_id)
+            for d in documents
+        ], total
 
     async def list_titles_by_ids(
         self, user_id: UUID, document_ids: list[int],
@@ -1340,6 +1452,24 @@ class InMemoryFileRepository(FileRepository):
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=True)
         return rows[offset:offset + limit], len(rows)
 
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        files, total = await self.list_files_page(
+            user_id, project_id=project_id,
+            limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [
+            GraphProjectionEntry(id=f.id, label=f.filename, project_id=f.project_id)
+            for f in files
+        ], total
+
     async def list_titles_by_ids(
         self, user_id: UUID, file_ids: list[int],
     ) -> list[FileTitleEntry]:
@@ -1484,6 +1614,18 @@ class InMemoryEntityRepository(EntityRepository):
         user_entities = self._entities.get(user_id, {})
         return user_entities.get(entity_id)
 
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        entities, total = await self.list_entities(
+            user_id, limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [GraphProjectionEntry(id=e.id, label=e.name, project_ids=sorted(e.project_ids or [])) for e in entities], total
     async def list_entities(
         self,
         user_id: UUID,
@@ -1879,6 +2021,24 @@ class InMemoryPlanRepository(PlanRepository):
         user_plans = self._plans.get(user_id, {})
         return user_plans.get(plan_id)
 
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        plans, total = await self.list_plans_page(
+            user_id, project_id=project_id,
+            limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [
+            GraphProjectionEntry(id=p.id, label=p.title, project_id=p.project_id)
+            for p in plans
+        ], total
+
     async def list_plans(
         self,
         user_id: UUID,
@@ -2086,6 +2246,24 @@ class InMemoryTaskRepository(TaskRepository):
         rows = await self.list_tasks(user_id=user_id, plan_id=plan_id, state=state, priority=priority, assigned_agent=assigned_agent)
         rows.sort(key=lambda row: (row.created_at, row.id), reverse=False)
         return rows[offset:offset + limit], len(rows)
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        plan_ids: list[int] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        tasks = await self.list_tasks_for_user(user_id, plan_ids=plan_ids)
+        total = len(tasks)
+        if limit is not None:
+            tasks = tasks[offset:offset + limit]
+        return [
+            GraphProjectionEntry(id=t.id, label=t.title, plan_id=t.plan_id)
+            for t in tasks
+        ], total
 
     async def list_titles_by_ids(
         self, user_id: UUID, task_ids: list[int],
@@ -2407,6 +2585,24 @@ class InMemorySkillRepository(SkillRepository):
     ) -> Skill | None:
         user_skills = self._skills.get(user_id, {})
         return user_skills.get(skill_id)
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """In-memory mirror of the narrow compact-projection rows."""
+        skills, total = await self.list_skills_page(
+            user_id, project_id=project_id,
+            limit=limit if limit is not None else 10**9, offset=offset,
+        )
+        return [
+            GraphProjectionEntry(id=s.id, label=s.name, project_id=s.project_id, importance=s.importance)
+            for s in skills
+        ], total
 
     async def list_skills(
         self,

@@ -18,6 +18,7 @@ from app.models.entity_models import (
     EntityType,
     EntityUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
 from app.repositories.sqlite.sqlite_tables import (
     EntitiesTable,
@@ -280,6 +281,39 @@ class SqliteEntityRepository:
             )
             raise
 
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow entity rows (id, name, project_ids) for compact."""
+        from sqlalchemy import func
+
+        conditions = [EntitiesTable.user_id == str(user_id)]
+        stmt = (
+            select(EntitiesTable.id, EntitiesTable.name)
+            .where(*conditions)
+            .order_by(EntitiesTable.created_at.desc(), EntitiesTable.id.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(EntitiesTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        entries = [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows]
+        if entries:
+            by_id = {e.id: e for e in entries}
+            rel_rows = (await session.execute(
+                select(entity_project_association.c.entity_id, entity_project_association.c.project_id)
+                .where(entity_project_association.c.entity_id.in_([e.id for e in entries]))
+                .order_by(entity_project_association.c.entity_id, entity_project_association.c.project_id),
+            )).all()
+            for entity_id, project_id in rel_rows:
+                by_id[entity_id].project_ids.append(project_id)
+        return entries, total or 0
     async def search_entities(
         self,
         user_id: UUID,

@@ -216,9 +216,16 @@ class Settings(BaseSettings):
 
     # Skills Feature Flag
     SKILLS_ENABLED: bool = False
+
     # Portable skill package bounds (decoded text and binary bytes).
     SKILL_BUNDLE_MAX_RESOURCES: int = 100
     SKILL_BUNDLE_MAX_BYTES: int = 20_971_520
+
+    # Web UI Feature Flag
+    UI_ENABLED: bool = False                     # Serve the bundled web UI at /ui/
+
+    # Web UI Configuration (only relevant when UI_ENABLED=True)
+    UI_DIST_DIR: str = ""                        # Bundle override; empty uses package data
 
     # Skills Configuration
     SKILL_NAME_MAX_LENGTH: int = 64
@@ -255,6 +262,7 @@ class Settings(BaseSettings):
     # Prevents clients from requesting an unbounded number of nodes in a single
     # response while staying configurable for larger graphs (see issue #23).
     MAX_GRAPH_LIMIT: int = Field(default=2000, ge=1)  # Upper bound for ?limit and ?max_nodes query params
+    GRAPH_COLLECTION_LIMIT: int = Field(default=2000, ge=1)  # Per-type bound for non-memory graph collections (entities, projects, documents, code artifacts, files, skills, plans, tasks); ?unbounded=true opts out
 
     # Search Configuration
     EMBEDDING_PROVIDER: str = "FastEmbed" # FastEmbed | Azure | Google | OpenAI | Ollama
@@ -262,6 +270,7 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSIONS: int = 384
     EMBEDDING_MAX_CONCURRENCY: int = Field(default=1, ge=1)  # FastEmbed workers / OpenAI and Azure HTTP connections per process
     EMBEDDING_ONNX_PROVIDERS: str = ""  # FastEmbed only; comma-separated ONNX Runtime providers, empty = default
+    EMBEDDING_QUERY_INSTRUCTION: str = ""  # Query-side template containing {query}; empty disables it
 
     # AZURE EMBEDDING PROVIDER CONFIG
     AZURE_ENDPOINT: str = ""
@@ -312,6 +321,15 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_onnx_providers(cls, value: str) -> str:
         parse_onnx_providers(value)
+        return value
+
+    @field_validator("EMBEDDING_QUERY_INSTRUCTION")
+    @classmethod
+    def _validate_embedding_query_instruction(cls, value: str) -> str:
+        if value and "{query}" not in value:
+            raise ValueError(
+                "EMBEDDING_QUERY_INSTRUCTION must contain the {query} placeholder",
+            )
         return value
 
     @property

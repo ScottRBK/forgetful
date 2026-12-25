@@ -1,9 +1,9 @@
-"""Integration tests for memory usage tracking (forgetful-hulkito fork).
+"""Integration tests for memory usage tracking.
 
 Covers read-side telemetry: `record_memory_access` via repository and
 EventBus subscriber paths, with verification that `updated_at` is not mutated.
 """
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -11,6 +11,10 @@ import pytest
 from app.config.settings import settings
 from app.models.activity_models import ActionType
 from app.models.memory_models import MemoryCreate, MemoryQueryRequest
+from app.models.user_models import User
+from app.routes.mcp.tool_adapters import MemoryToolAdapters, create_memory_adapters
+from app.routes.mcp.tool_metadata_registry import register_memory_tools_metadata
+from app.routes.mcp.tool_registry import ToolRegistry
 
 
 @pytest.mark.asyncio
@@ -174,3 +178,117 @@ async def test_get_memory_no_access_when_tracking_disabled(
     assert refreshed is not None
     assert refreshed.access_count == 0
     assert refreshed.last_accessed_at is None
+
+
+@pytest.mark.asyncio
+async def test_get_memory_track_access_false_skips_read_event_and_counter(
+    test_memory_service_with_access_tracking,
+):
+    """track_access=False must not emit READ events or bump access_count."""
+    service, event_bus = test_memory_service_with_access_tracking
+    user_id = uuid4()
+    mem_data = MemoryCreate(
+        title="No track flag stub",
+        content="Memory used to test track_access=False",
+        context="Verifying opt-out on get_memory",
+        keywords=["usage", "track_access"],
+        tags=["stub"],
+        importance=5,
+    )
+    write_result = await service.create_memory(user_id=user_id, memory_data=mem_data)
+    mem = write_result.memory
+    event_bus.collected_events.clear()
+
+    with patch.object(settings, "ACTIVITY_TRACK_READS", True):
+        await service.get_memory(user_id=user_id, memory_id=mem.id, track_access=False)
+
+    await event_bus.wait_for_pending()
+
+    read_events = [e for e in event_bus.collected_events if e.action == ActionType.READ]
+    assert read_events == []
+
+    refreshed = await service.memory_repo.get_memory_by_id(user_id=user_id, memory_id=mem.id)
+    assert refreshed is not None
+    assert refreshed.access_count == 0
+    assert refreshed.last_accessed_at is None
+
+
+@pytest.mark.asyncio
+async def test_adapter_get_memory_forwards_track_access_and_validates_type(
+    test_memory_service_with_access_tracking,
+):
+    """MCP get_memory forwards track_access and rejects non-boolean values."""
+    service, event_bus = test_memory_service_with_access_tracking
+    user_id = uuid4()
+    mem_data = MemoryCreate(
+        title="Adapter track_access",
+        content="MCP adapter track_access test",
+        context="Adapter context",
+        keywords=["adapter"],
+        tags=["stub"],
+        importance=5,
+    )
+    write_result = await service.create_memory(user_id=user_id, memory_data=mem_data)
+    mem = write_result.memory
+    event_bus.collected_events.clear()
+
+    adapters = MemoryToolAdapters(
+        memory_service=service,
+        user_service=MagicMock(),
+        re_embedding_service=MagicMock(),
+    )
+    user = User(id=user_id, external_id="test-user", name="Test", email="test@example.com")
+    ctx = MagicMock()
+
+    with patch.object(settings, "ACTIVITY_TRACK_READS", True):
+        with patch(
+            "app.routes.mcp.tool_adapters.get_user_from_auth",
+            return_value=user,
+        ):
+            await adapters.get_memory(ctx=ctx, memory_id=mem.id, track_access=False)
+
+    await event_bus.wait_for_pending()
+    assert [e for e in event_bus.collected_events if e.action == ActionType.READ] == []
+
+    with patch(
+        "app.routes.mcp.tool_adapters.get_user_from_auth",
+        return_value=user,
+    ):
+        with pytest.raises(ValueError, match="track_access must be a boolean"):
+            await adapters.get_memory(ctx=ctx, memory_id=mem.id, track_access="false")
+        with pytest.raises(ValueError, match="track_access must be a boolean"):
+            await adapters.get_memory(ctx=ctx, memory_id=mem.id, track_access=0)
+
+
+def test_get_memory_metadata_documents_track_access():
+    """Tool metadata registry documents optional track_access on get_memory."""
+    registry = ToolRegistry()
+    register_memory_tools_metadata(
+        registry,
+        create_memory_adapters(MagicMock(), MagicMock(), MagicMock()),
+    )
+    tool = registry.get_tool("get_memory")
+    assert tool is not None
+    track = next(p for p in tool.metadata.parameters if p.name == "track_access")
+    assert track.type == "bool"
+    assert track.default is True
+    assert any("track_access" in ex and "False" in ex for ex in tool.metadata.examples)
+
+
+@pytest.mark.asyncio
+async def test_get_memory_track_access_false_when_memory_missing_returns_none(
+    test_memory_service_with_access_tracking,
+):
+    """Missing memory with track_access=False still returns None without read events."""
+    service, event_bus = test_memory_service_with_access_tracking
+    user_id = uuid4()
+    missing_id = 424242
+
+    with patch.object(settings, "ACTIVITY_TRACK_READS", True):
+        result = await service.get_memory(
+            user_id=user_id, memory_id=missing_id, track_access=False,
+        )
+
+    await event_bus.wait_for_pending()
+    assert result is None
+    assert [e for e in event_bus.collected_events if e.action == ActionType.READ] == []

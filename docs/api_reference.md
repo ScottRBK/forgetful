@@ -106,6 +106,7 @@ hardcoded route. This project-specific endpoint is separate from OAuth's standar
     "sessions": false,
     "skills": false,
     "files": true,
+    "ui": false,
     "activity_stream": false,
     "rest_writes": true
   },
@@ -125,7 +126,7 @@ hardcoded route. This project-specific endpoint is separate from OAuth's standar
 
 The example shortens `limits`. The real response lists every bounded field of each type.
 
-Each value maps directly to the settings singleton:
+Each value maps directly to the settings singleton, except `ui`, which is true only when the flag is set **and** a bundle is present to mount:
 
 | Capability | Setting | Meaning |
 |------------|---------|---------|
@@ -133,6 +134,7 @@ Each value maps directly to the settings singleton:
 | `sessions` | `SESSIONS_ENABLED` | ACP session routes and recall tools are enabled. |
 | `skills` | `SKILLS_ENABLED` | Skill operations are enabled. |
 | `files` | `FILES_ENABLED` | File operations are enabled. |
+| `ui` | `UI_ENABLED` and a bundle present | The built-in web UI is served at `/ui/`. Reported only when the mount would serve it. |
 | `activity_stream` | `ACTIVITY_ENABLED` | Activity tracking and live streaming are enabled. |
 | `rest_writes` | `REST_WRITES_ENABLED` | A client may offer write controls. |
 
@@ -140,8 +142,11 @@ Each value maps directly to the settings singleton:
 
 `rest_writes` is on by default. While it is `false`, every write on the
 REST API is refused with HTTP 403 and `{"error": "Writes are disabled on this instance"}` before the
-request reaches a service, so no row is written, no write plugin runs and no activity event is
-recorded. Reads are unaffected.
+request reaches a service, so the refused request itself writes no row, runs no write plugin and
+records no activity event. Reads are unaffected, and they are not side-effect free: with
+`ACTIVITY_TRACK_READS` enabled, a search still records a queried activity event and a
+single-memory read records a read event. The flag prevents content mutation over REST; it is
+not a guarantee of an untouched database.
 
 The flag gates the REST routes only and is not a security boundary. `/mcp` is served on the same
 HTTP listener and is not gated, so with authentication disabled anyone who can reach the server
@@ -185,6 +190,13 @@ means disabled; a missing key, unsupported schema version, or unavailable docume
 Older servers may not provide this endpoint. Clients may fall back to probing a feature route, but
 must not treat authentication errors, routing errors, or temporary outages as a disabled feature.
 
+Adding a capability does not change `schema_version`. A new key is a compatible change for clients
+that follow the rule above, so a server can advertise a newly optional feature without a coordinated
+release. Change the version only when the change is not additive: removing or renaming a capability,
+or changing what an existing boolean means. A bump is a breaking release, because a client that
+compares `schema_version` for equality against `1` will treat any other value as unsupported and stop
+reporting capabilities altogether.
+
 ---
 
 ## Memories
@@ -208,7 +220,8 @@ List memories with pagination, sorting, and filtering.
 | `updated_from` | string | - | Inclusive updated-at floor, ISO 8601 with timezone |
 | `updated_to` | string | - | Inclusive updated-at ceiling, ISO 8601 with timezone |
 | `tags` | string | - | Comma-separated tags |
-| `include_obsolete` | bool | false | Include obsolete memories |
+| `include_obsolete` | bool | false | Include obsolete memories (maps to `obsolete=all` when `obsolete` is absent) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Takes precedence over `include_obsolete` |
 
 Sorting is deterministic. Supported `sort_by` values are `created_at`, `updated_at`,
 `importance`, `title` and `project_name`. `title` and `project_name` order by raw UTF-8
@@ -301,13 +314,18 @@ a numeric suffix is never interpreted as a title lookup.
 
 Get a single memory by ID.
 
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `track_access` | boolean | `true` | Set to `false` or `0` to skip `memory.read` event emission and usage-counter updates for inspection/audit reads. Invalid values return HTTP 400. |
+
 **Response:** Memory object (see above)
 
 The object includes server-managed `access_count` (int, default 0) and `last_accessed_at`
 (ISO datetime or null). Callers cannot set them on POST/PUT; incrementing them does not change
 `updated_at`. On upstream, counters increment only when `memory.read` / `memory.queried` events fire
 (`get_memory` / `query_memory`), which requires `ACTIVITY_TRACK_READS=true` and a wired EventBus
-(default off → counters stay 0). REST listing does not increment them.
+(default off → counters stay 0). Pass `?track_access=false` to opt out on a single GET. REST listing does not increment them.
 
 ### POST /api/v1/memories
 
@@ -472,6 +490,10 @@ Semantic search across memories.
 
 `query_context` is optional. Supplying it extends the rerank query to
 `query: <query>, context: <query_context>`; omitting it reranks the query alone.
+
+`obsolete` is optional: `active` (default, not obsolete), `all`, or `obsolete` only,
+for primary results and linked neighbors alike; any other value returns 400. The
+legacy `include_obsolete: true` maps to `all` when `obsolete` is absent.
 
 **Response:**
 ```json
@@ -1409,6 +1431,9 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
 | `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when `obsolete` is absent. Applies to the compact projection too |
+| `projection` | string | - | Opt in to `compact`: one bounded whole-graph response (see below). Any other value returns 400 |
+| `max_nodes` | int | 10000 | Compact mode only: bound on returned nodes, clamped to 100000. Minimum 1 |
 
 **Node Types** (9):
 
@@ -1617,6 +1642,30 @@ done
 With `cross_page_edges=false`, the same loop is still correct, it simply omits every link whose
 endpoints land on different pages.
 
+#### Compact projection (`projection=compact`)
+
+Opt-in alternative for canvas clients that paint the whole graph: one bounded request returns
+the whole graph once, instead of a paginated walk in which every non-memory collection repeats
+on every page. Node `data` keeps only the fields clients paint or scope by (`importance`,
+`project_id`, `plan_id`, `is_obsolete`, `obsolete_reason`, `obsoleted_at`, `superseded_by`,
+and entity `project_ids`, each only when present, with `is_obsolete` always present on
+memory nodes); edges keep `id`/`source`/`target`/`type`,
+plus `data.relationship_type` on `entity_relationship` edges. `limit`/`offset` paging does not
+apply in this mode. `meta.projection` is `"compact"`, `meta.totals` gives whole-collection
+counts per node type, and `meta.nodes_total`/`meta.edges_total` give graph-wide totals.
+
+When the graph has more nodes than `max_nodes`, the response is sampled rather than truncated
+arbitrarily: project anchors first, then a per-type floor by degree (so rare types survive),
+then a global highest-degree fill (so the connected skeleton survives). Edges are the induced
+subgraph on the returned nodes. `meta.sampled` (also `meta.truncated`) is true and
+`meta.has_more` is true exactly in that case, so a client must not claim completeness from a
+sampled response. Deterministic tie-breaking (degree desc, type, id) makes repeated requests
+at the same bound return the same sample.
+
+```bash
+GET "/api/v1/graph?projection=compact&node_types=memory,entity,project&max_nodes=10000"
+```
+
 ### GET /api/v1/graph/subgraph
 
 Get subgraph centered on a specific node using efficient CTE traversal.
@@ -1630,6 +1679,7 @@ This is the recommended endpoint for graph visualization with depth-limited trav
 | `depth` | int | 2 | Traversal depth (1-3, clamped) |
 | `node_types` | string | all enabled types | Comma-separated list of types to traverse (same 9 types and flags as above) |
 | `max_nodes` | int | 200 | Maximum nodes to return; clamped to `MAX_GRAPH_LIMIT` (default 2000) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for memory traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre node itself is always returned when it exists |
 
 **Response:**
 ```json
@@ -1701,6 +1751,7 @@ Get subgraph centered on a specific memory.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `depth` | int | 1 | Link traversal depth (1-3) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for linked memories reached during traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre memory itself is always returned |
 
 **Response:**
 ```json
@@ -1754,7 +1805,7 @@ List activity events with filtering and pagination.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `entity_type` | string | - | Filter by type: `memory`, `project`, `document`, `code_artifact`, `entity`, `link` |
-| `action` | string | - | Filter by action: `created`, `updated`, `deleted`, `read`, `queried` |
+| `action` | string | - | Filter by action: `created`, `updated`, `deleted`, `read`, `queried`, `internal` |
 | `entity_id` | int | - | Filter by specific entity ID |
 | `actor` | string | - | Filter by actor: `user`, `system`, `llm-maintenance` |
 | `since` | datetime | - | Only events after this timestamp (ISO 8601) |
@@ -1832,6 +1883,7 @@ Get activity history for a specific entity.
 - `deleted` - Entity was soft-deleted (obsolete)
 - `read` - Entity was read (if `ACTIVITY_TRACK_READS=true`)
 - `queried` - Search was performed (if `ACTIVITY_TRACK_READS=true`)
+- `internal` - Internal list query behind a graph load (if `ACTIVITY_TRACK_READS=true`); snapshot carries counts only, no result ids
 
 **Actor Types:**
 - `user` - Human user action
@@ -1854,6 +1906,11 @@ For `updated` events, the `changes` field contains a diff:
 ```
 
 Only modified fields are included. The `snapshot` field contains the full entity state after the change.
+
+Created and updated events also carry `metadata.graph_patch` with the compact graph
+node and edge triples derivable from the snapshot, so a client can patch its graph
+without refetching. Link and entity-relationship events carry the edge triple alone.
+The snapshot itself is unchanged for existing consumers.
 
 ### Link Events
 
