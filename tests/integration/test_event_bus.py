@@ -621,3 +621,77 @@ class TestEventBusStreaming:
         assert len(received_2) == 1
         assert received_1[0]["seq"] == 1
         assert received_2[0]["seq"] == 1
+
+
+class TestGraphPatchEnrichment:
+    """Created/updated events carry compact node and edge triples in
+    metadata.graph_patch, without altering the existing snapshot."""
+
+    async def _emit_and_capture(self, event):
+        bus = EventBus()
+        received = []
+
+        async def handler(received_event):
+            received.append(received_event)
+
+        bus.subscribe("*.*", handler)
+        await bus.emit(event)
+        await bus.wait_for_pending(timeout=1.0)
+        assert len(received) == 1
+        return received[0]
+
+    @pytest.mark.asyncio
+    async def test_memory_created_patch(self):
+        snapshot = {
+            "id": 7, "title": "Patchable", "importance": 8,
+            "project_ids": [3], "linked_memory_ids": [9, 2],
+            "document_ids": [5], "code_artifact_ids": [], "file_ids": [],
+            "skill_ids": [11], "is_obsolete": False,
+            "obsolete_reason": None, "obsoleted_at": None,
+            "superseded_by": None, "updated_at": "2026-01-01T00:00:00+00:00",
+            "content": "full content stays in the snapshot only",
+        }
+        event = await self._emit_and_capture(ActivityEvent(
+            entity_type=EntityType.MEMORY, entity_id=7,
+            action=ActionType.CREATED, snapshot=dict(snapshot),
+            metadata={"origin": "test"}, user_id="test-user",
+        ))
+        assert event.snapshot == snapshot
+        assert event.metadata["origin"] == "test"
+        patch = event.metadata["graph_patch"]
+        assert patch["node"] == {
+            "id": "memory_7", "type": "memory", "label": "Patchable",
+            "data": {
+                "importance": 8, "is_obsolete": False, "project_ids": [3],
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+        }
+        edge_ids = {e["id"] for e in patch["edges"]}
+        assert edge_ids == {
+            "memory_2_memory_7", "memory_7_memory_9",
+            "memory_7_project_3", "memory_7_document_5", "memory_7_skill_11",
+        }
+
+    @pytest.mark.asyncio
+    async def test_link_created_patch_has_edge_only(self):
+        event = await self._emit_and_capture(ActivityEvent(
+            entity_type=EntityType.LINK, entity_id=0,
+            action=ActionType.CREATED,
+            snapshot={"source_id": 4, "target_id": 9},
+            metadata={"source_id": 4, "target_id": 9}, user_id="test-user",
+        ))
+        patch = event.metadata["graph_patch"]
+        assert patch["node"] is None
+        assert patch["edges"] == [{
+            "id": "memory_4_memory_9", "source": "memory_4",
+            "target": "memory_9", "type": "memory_link",
+        }]
+
+    @pytest.mark.asyncio
+    async def test_deleted_entity_has_no_node_patch(self):
+        event = await self._emit_and_capture(ActivityEvent(
+            entity_type=EntityType.MEMORY, entity_id=7,
+            action=ActionType.DELETED,
+            snapshot={"id": 7, "title": "Gone"}, user_id="test-user",
+        ))
+        assert not event.metadata or "graph_patch" not in event.metadata

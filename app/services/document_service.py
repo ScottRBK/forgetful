@@ -275,6 +275,7 @@ class DocumentService:
         project_id: int | None = None,
         document_type: str | None = None,
         tags: list[str] | None = None,
+        internal: bool = False,
     ) -> list[DocumentSummary]:
         """List documents with optional filtering
 
@@ -318,11 +319,12 @@ class DocumentService:
                 user_id=user_id,
                 entity_type=EntityType.DOCUMENT,
                 entity_id=0,  # Query spans multiple documents
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [d.id for d in documents],
-                    "total_count": len(documents),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(documents), "total_count": len(documents)}
+                    if internal
+                    else {"result_ids": [d.id for d in documents], "total_count": len(documents)}
+                ),
                 metadata={
                     "project_id": project_id,
                     "document_type": document_type,
@@ -341,6 +343,7 @@ class DocumentService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[DocumentSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.document_repo.list_documents_page(
@@ -356,11 +359,12 @@ class DocumentService:
                 user_id=user_id,
                 entity_type=EntityType.DOCUMENT,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "project_id": project_id,
                     "document_type": document_type,

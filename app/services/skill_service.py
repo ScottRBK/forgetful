@@ -255,6 +255,7 @@ class SkillService:
         project_id: int | None = None,
         tags: list[str] | None = None,
         importance_threshold: int | None = None,
+        internal: bool = False,
     ) -> list[SkillSummary]:
         """List skills with optional filtering
 
@@ -298,11 +299,12 @@ class SkillService:
                 user_id=user_id,
                 entity_type=EntityType.SKILL,
                 entity_id=0,  # Query spans multiple skills
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [s.id for s in skills],
-                    "total_count": len(skills),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(skills), "total_count": len(skills)}
+                    if internal
+                    else {"result_ids": [s.id for s in skills], "total_count": len(skills)}
+                ),
                 metadata={
                     "project_id": project_id,
                     "tags": tags,
@@ -334,6 +336,7 @@ class SkillService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[SkillSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.skill_repo.list_skills_page(
@@ -349,11 +352,12 @@ class SkillService:
                 user_id=user_id,
                 entity_type=EntityType.SKILL,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "project_id": project_id,
                     "tags": tags,

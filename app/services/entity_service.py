@@ -256,6 +256,7 @@ class EntityService:
         q: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        internal: bool = False,
     ) -> tuple[list[EntitySummary], int]:
         """List entities with optional filtering and pagination
 
@@ -311,11 +312,12 @@ class EntityService:
                 user_id=user_id,
                 entity_type=ActivityEntityType.ENTITY,
                 entity_id=0,  # Query spans multiple entities
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [e.id for e in entities],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(entities), "total_count": total}
+                    if internal
+                    else {"result_ids": [e.id for e in entities], "total_count": total}
+                ),
                 metadata={
                     "project_ids": project_ids,
                     "entity_type": entity_type.value if entity_type else None,

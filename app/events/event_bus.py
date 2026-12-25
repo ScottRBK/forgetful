@@ -18,6 +18,7 @@ from typing import Any
 from uuid import UUID
 
 from app.models.activity_models import ActivityEvent
+from app.models.graph_models import build_graph_patch
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,12 @@ class EventBus:
             If no subscribers match, the event is silently dropped.
             Handler exceptions are logged but don't propagate.
         """
+        patch = build_graph_patch(
+            str(event.entity_type), event.entity_id, str(event.action), event.snapshot or {},
+        )
+        if patch is not None:
+            event.metadata = {**(event.metadata or {}), "graph_patch": patch}
+
         event_name = f"{event.entity_type}.{event.action}"
         matching_handlers: list[EventHandler] = []
 

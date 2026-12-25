@@ -426,7 +426,7 @@ def register(mcp: FastMCP):
         if include_entities:
             entities, entity_total = await _collect_page(
                 lambda limit, offset: mcp.entity_service.list_entities(
-                    user_id=user.id, limit=limit, offset=offset,
+                    user_id=user.id, limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["entity"] = entity_total
@@ -500,7 +500,7 @@ def register(mcp: FastMCP):
         if include_projects:
             projects, project_total = await _collect_page(
                 lambda limit, offset: mcp.project_service.list_projects_page(
-                    user_id=user.id, limit=limit, offset=offset,
+                    user_id=user.id, limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["project"] = project_total
@@ -527,7 +527,7 @@ def register(mcp: FastMCP):
             documents, document_total = await _collect_page(
                 lambda limit, offset: mcp.document_service.list_documents_page(
                     user_id=user.id, project_id=scoped_project_id,
-                    limit=limit, offset=offset,
+                    limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["document"] = document_total
@@ -556,7 +556,7 @@ def register(mcp: FastMCP):
             code_artifacts, artifact_total = await _collect_page(
                 lambda limit, offset: mcp.code_artifact_service.list_code_artifacts_page(
                     user_id=user.id, project_id=scoped_project_id,
-                    limit=limit, offset=offset,
+                    limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["code_artifact"] = artifact_total
@@ -585,7 +585,7 @@ def register(mcp: FastMCP):
             files, file_total = await _collect_page(
                 lambda limit, offset: mcp.file_service.list_files_page(
                     user_id=user.id, project_id=scoped_project_id,
-                    limit=limit, offset=offset,
+                    limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["file"] = file_total
@@ -615,7 +615,7 @@ def register(mcp: FastMCP):
             skills, skill_total = await _collect_page(
                 lambda limit, offset: mcp.skill_service.list_skills_page(
                     user_id=user.id, project_id=scoped_project_id,
-                    limit=limit, offset=offset,
+                    limit=limit, offset=offset, internal=True,
                 ),
             )
             collection_totals["skill"] = skill_total

@@ -37,6 +37,7 @@ class ActionType(StrEnum):
     DELETED = "deleted"
     READ = "read"      # Single entity fetch (opt-in via ACTIVITY_TRACK_READS)
     QUERIED = "queried"  # Search/query operation (opt-in via ACTIVITY_TRACK_READS)
+    INTERNAL = "internal"  # Internal list query (e.g. graph assembly), count only
 
 
 class ActorType(StrEnum):
