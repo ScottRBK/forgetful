@@ -258,6 +258,7 @@
               # Imported by the packaging tests; lives at the root because the
               # build hook loads it by path, outside the installed package.
               ./ui_bundle.py
+              ./hatch_build.py
             ];
           };
 
