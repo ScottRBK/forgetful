@@ -476,7 +476,11 @@ Semantic search across memories.
 
 `obsolete` is optional: `active` (default, not obsolete), `all`, or `obsolete` only,
 for primary results and linked neighbors alike; any other value returns 400. The
-legacy `include_obsolete: true` maps to `all` when `obsolete` is absent.
+legacy `include_obsolete: true` maps to `all` when `obsolete` is absent. The same
+parameters are also honoured as query params (`?obsolete=all`,
+`?include_obsolete=true`), in the shape the GET list and graph surfaces use, for
+clients that send the filter either way; a body value wins over the query string,
+and an invalid value in either shape returns 400.
 
 **Response:**
 ```json
@@ -856,6 +860,12 @@ Search entities by name.
   "limit": 10
 }
 ```
+
+Accepts the same `obsolete` filter as the other read surfaces (`active`, `all`,
+or `obsolete` only, with the legacy `include_obsolete: true` mapping to `all`),
+in the body or as query params; any other value returns 400. Entities carry no
+obsolete state of their own, so a valid filter does not change which entities
+match.
 
 ### POST /api/v1/entities/{id}/memories
 

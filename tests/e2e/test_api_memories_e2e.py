@@ -3,6 +3,9 @@
 import pytest
 
 from tests.memory_list_cases import TestMemoryListContract as TestMemoryListContract
+from tests.memory_search_obsolete_cases import (
+    TestMemorySearchObsoleteContract as TestMemorySearchObsoleteContract,
+)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
 

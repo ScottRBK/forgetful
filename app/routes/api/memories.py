@@ -457,14 +457,39 @@ def register(mcp: FastMCP):
 
     @mcp.custom_route("/api/v1/memories/search", methods=["POST"])
     async def search_memories(request: Request) -> JSONResponse:
-        """Semantic search across memories."""
+        """Semantic search across memories.
+
+        The obsolete filter is a body field (``obsolete`` / legacy
+        ``include_obsolete``), matching ``MemoryQueryRequest``. The same
+        parameters are also honoured as query params, in the shape the
+        GET list and graph surfaces use them, so a client can send the
+        filter either way; a body value wins over the query string, and
+        an invalid value in either shape returns 400. When neither shape
+        supplies it the default is active-only.
+        """
         try:
             user = await get_user_from_request(request, mcp)
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
 
+        query_obsolete = request.query_params.get("obsolete")
+        if query_obsolete is not None and query_obsolete not in ("active", "all", "obsolete"):
+            return JSONResponse(
+                {"error": f"Invalid obsolete: {query_obsolete}. Valid values: active, all, obsolete"},
+                status_code=400,
+            )
+
         try:
             body = await request.json()
+            if isinstance(body, dict):
+                # Query-string fallback, only where the body is silent:
+                # the body shape is the primary one for this POST endpoint.
+                if body.get("obsolete") is None and query_obsolete is not None:
+                    body["obsolete"] = query_obsolete
+                if "include_obsolete" not in body:
+                    query_include = request.query_params.get("include_obsolete")
+                    if query_include is not None:
+                        body["include_obsolete"] = query_include.lower() == "true"
             query_request = MemoryQueryRequest(**body)
         except ValidationError as e:
             return JSONResponse({"error": validation_errors(e)}, status_code=400)

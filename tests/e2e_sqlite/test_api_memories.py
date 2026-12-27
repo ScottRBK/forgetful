@@ -6,6 +6,9 @@ Tests the /api/v1/memories endpoints.
 import pytest
 
 from tests.memory_list_cases import TestMemoryListContract as TestMemoryListContract
+from tests.memory_search_obsolete_cases import (
+    TestMemorySearchObsoleteContract as TestMemorySearchObsoleteContract,
+)
 
 
 class TestMemoryAPIList:
