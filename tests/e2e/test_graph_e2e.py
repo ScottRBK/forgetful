@@ -7,6 +7,9 @@ Requires:
 - PostgreSQL with pgvector running in Docker
 - In-process FastMCP server (provided by conftest fixtures)
 """
+import gc
+import warnings
+
 import pytest
 
 from app.config.settings import settings
@@ -1563,3 +1566,63 @@ async def test_ownership_predicate_rejects_a_cross_user_link_postgres(
         f"memory_{theirs.memory.id}" not in (edge["source"], edge["target"])
         for edge in payload["edges"]
     ), "another user's memory appeared as an edge endpoint"
+
+
+@pytest.mark.e2e
+async def test_compact_projection_returns_connections_to_pool_postgres(
+    http_client, db_adapter,
+):
+    """A compact load must deterministically return pooled connections.
+
+    Regression test for the live-server SAWarning (``The garbage
+    collector is trying to clean up non-checked-in connection``)
+    during compact graph loads: the entity projection ran its bulk
+    project_ids query on a session after the ``async with`` block
+    had already closed it, checking out a fresh connection that was
+    never returned to the pool.
+    """
+    from sqlalchemy.exc import SAWarning
+
+    project_resp = await http_client.post("/api/v1/projects", json={
+        "name": "Compact Pool Project",
+        "description": "Project for the compact pool regression test",
+        "project_type": "development",
+    })
+    assert project_resp.status_code in (200, 201), project_resp.text
+    project_id = project_resp.json()["id"]
+
+    entity_resp = await http_client.post("/api/v1/entities", json={
+        "name": "Compact Pool Entity",
+        "entity_type": "Organization",
+        "notes": "Entity for the compact pool regression test",
+        "project_ids": [project_id],
+    })
+    assert entity_resp.status_code in (200, 201), entity_resp.text
+    entity_id = entity_resp.json()["id"]
+
+    gc.collect()
+    checked_out_before = db_adapter._engine.pool.checkedout()
+
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        response = await http_client.get(
+            "/api/v1/graph?projection=compact"
+            "&node_types=memory,entity,project",
+        )
+        # A leaked session is only reclaimed when it is collected; force
+        # that here so the warning, if any, lands inside this block.
+        gc.collect()
+        gc.collect()
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    entity_nodes = [n for n in data["nodes"] if n["id"] == f"entity_{entity_id}"]
+    assert len(entity_nodes) == 1
+    assert entity_nodes[0]["data"] == {"project_ids": [project_id]}
+
+    sa_warnings = [
+        f"{warning.category.__name__}: {warning.message}" for warning in recorded
+        if issubclass(warning.category, SAWarning)
+    ]
+    assert sa_warnings == []
+    assert db_adapter._engine.pool.checkedout() == checked_out_before

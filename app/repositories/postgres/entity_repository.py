@@ -308,16 +308,16 @@ class PostgresEntityRepository:
         async with self.db_adapter.session(user_id) as session:
             total = await session.scalar(count_stmt)
             rows = (await session.execute(stmt)).all()
-        entries = [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows]
-        if entries:
-            by_id = {e.id: e for e in entries}
-            rel_rows = (await session.execute(
-                select(entity_project_association.c.entity_id, entity_project_association.c.project_id)
-                .where(entity_project_association.c.entity_id.in_([e.id for e in entries]))
-                .order_by(entity_project_association.c.entity_id, entity_project_association.c.project_id),
-            )).all()
-            for entity_id, project_id in rel_rows:
-                by_id[entity_id].project_ids.append(project_id)
+            entries = [GraphProjectionEntry(id=r[0], label=r[1]) for r in rows]
+            if entries:
+                by_id = {e.id: e for e in entries}
+                rel_rows = (await session.execute(
+                    select(entity_project_association.c.entity_id, entity_project_association.c.project_id)
+                    .where(entity_project_association.c.entity_id.in_([e.id for e in entries]))
+                    .order_by(entity_project_association.c.entity_id, entity_project_association.c.project_id),
+                )).all()
+                for entity_id, project_id in rel_rows:
+                    by_id[entity_id].project_ids.append(project_id)
         return entries, total or 0
 
     async def search_entities(
