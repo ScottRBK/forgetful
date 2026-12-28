@@ -208,7 +208,8 @@ List memories with pagination, sorting, and filtering.
 | `updated_from` | string | - | Inclusive updated-at floor, ISO 8601 with timezone |
 | `updated_to` | string | - | Inclusive updated-at ceiling, ISO 8601 with timezone |
 | `tags` | string | - | Comma-separated tags |
-| `include_obsolete` | bool | false | Include obsolete memories |
+| `include_obsolete` | bool | false | Include obsolete memories (maps to `obsolete=all` when `obsolete` is absent) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Takes precedence over `include_obsolete` |
 
 Sorting is deterministic. Supported `sort_by` values are `created_at`, `updated_at`,
 `importance`, `title` and `project_name`. `title` and `project_name` order by raw UTF-8
@@ -472,6 +473,14 @@ Semantic search across memories.
 
 `query_context` is optional. Supplying it extends the rerank query to
 `query: <query>, context: <query_context>`; omitting it reranks the query alone.
+
+`obsolete` is optional: `active` (default, not obsolete), `all`, or `obsolete` only,
+for primary results and linked neighbors alike; any other value returns 400. The
+legacy `include_obsolete: true` maps to `all` when `obsolete` is absent. The same
+parameters are also honoured as query params (`?obsolete=all`,
+`?include_obsolete=true`), in the shape the GET list and graph surfaces use, for
+clients that send the filter either way; a body value wins over the query string,
+and an invalid value in either shape returns 400.
 
 **Response:**
 ```json
@@ -851,6 +860,12 @@ Search entities by name.
   "limit": 10
 }
 ```
+
+Accepts the same `obsolete` filter as the other read surfaces (`active`, `all`,
+or `obsolete` only, with the legacy `include_obsolete: true` mapping to `all`),
+in the body or as query params; any other value returns 400. Entities carry no
+obsolete state of their own, so a valid filter does not change which entities
+match.
 
 ### POST /api/v1/entities/{id}/memories
 
@@ -1409,6 +1424,7 @@ Get full knowledge graph for visualization. Returns all nodes and edges for the 
 | `sort_by` | string | `created_at` | Sort field: `created_at`, `updated_at`, or `importance` |
 | `sort_order` | string | `desc` | Sort direction: `asc` or `desc` |
 | `cross_page_edges` | bool | false | Opt in to memory-link edges that may reference nodes on other pages. See [paging and merge rules](#paging-and-merge-rules) |
+| `obsolete` | string | active | `active` (default, not obsolete), `all`, or `obsolete` only; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when `obsolete` is absent |
 
 **Node Types** (9):
 
@@ -1630,6 +1646,7 @@ This is the recommended endpoint for graph visualization with depth-limited trav
 | `depth` | int | 2 | Traversal depth (1-3, clamped) |
 | `node_types` | string | all enabled types | Comma-separated list of types to traverse (same 9 types and flags as above) |
 | `max_nodes` | int | 200 | Maximum nodes to return; clamped to `MAX_GRAPH_LIMIT` (default 2000) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for memory traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre node itself is always returned when it exists |
 
 **Response:**
 ```json
@@ -1701,6 +1718,7 @@ Get subgraph centered on a specific memory.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `depth` | int | 1 | Link traversal depth (1-3) |
+| `obsolete` | string | active | `active` (default), `all`, or `obsolete` only, for linked memories reached during traversal; any other value returns 400. Legacy `include_obsolete=true` maps to `all` when absent. The centre memory itself is always returned |
 
 **Response:**
 ```json

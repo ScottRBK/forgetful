@@ -241,7 +241,17 @@ def register(mcp: FastMCP):
 
     @mcp.custom_route("/api/v1/entities/search", methods=["POST"])
     async def search_entities(request: Request) -> JSONResponse:
-        """Search entities by name or description."""
+        """Search entities by name or description.
+
+        Accepts the same obsolete filter as the other read surfaces
+        (``obsolete``: active, all, or obsolete only, with the legacy
+        ``include_obsolete=true`` mapping to all), in the body or as
+        query params, and rejects any other value with 400. Entities
+        carry no obsolete state of their own, so a valid filter does
+        not change which entities match, mirroring the graph overview
+        where entity nodes are returned regardless of the memory
+        obsolete filter.
+        """
         try:
             user = await get_user_from_request(request, mcp)
         except ValueError as e:
@@ -254,6 +264,18 @@ def register(mcp: FastMCP):
             limit = min(int(body.get("limit", 10)), 100)
         except Exception:
             return JSONResponse({"error": "Invalid request body"}, status_code=400)
+
+        # Validate the obsolete filter in either shape; the body value
+        # wins when both name it. Absent entirely means the active
+        # default, which for entities is simply every match.
+        body_obsolete = body.get("obsolete") if isinstance(body, dict) else None
+        query_obsolete = request.query_params.get("obsolete")
+        for obsolete_value in (body_obsolete, query_obsolete):
+            if obsolete_value is not None and obsolete_value not in ("active", "all", "obsolete"):
+                return JSONResponse(
+                    {"error": f"Invalid obsolete: {obsolete_value}. Valid values: active, all, obsolete"},
+                    status_code=400,
+                )
 
         if not query:
             return JSONResponse({"error": "query is required"}, status_code=400)
