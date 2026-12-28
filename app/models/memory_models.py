@@ -446,7 +446,10 @@ class MemoryQueryRequest(BaseModel):
     )
     strict_project_filter: bool = Field(
         False,
-        description="Opt out flag to exclude memories from being retrieved from outside of the project",
+        description=(
+            "When True, linked neighbor memories are also filtered by project_ids; "
+            "when False (default), linked memories may come from any project."
+        ),
     )
 
     @field_validator("query_context")
