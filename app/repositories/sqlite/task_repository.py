@@ -73,7 +73,7 @@ class SqliteTaskRepository:
         Ids that are missing or owned by another user are omitted.
         """
         # The driver raises on an id that does not fit the column, so drop those.
-        task_ids = [task_id for task_id in task_ids if 0 < task_id < 2**63]
+        task_ids = [task_id for task_id in task_ids if -(2**63) <= task_id < 2**63]
         if not task_ids:
             return []
         async with self.db_adapter.session(user_id) as session:
