@@ -5,15 +5,15 @@ auth, FastEmbed with the default (warm) model cache. Env is injected at launch b
 settings freeze at import time in the child; cwd is the run directory so no repo-local
 .env leaks in. Readiness = GET /health -> 200 (503 while initialising).
 
-Everything here is harness-side infrastructure: failures raise (trust boundary — never
-misreported as agent findings). Seeding and state inspection reuse the CLI's own
-RemoteExecutor with a plain no-auth client, which dogfoods the meta-tool path and its
-object-root wire handling.
+Harness infrastructure failures raise. Skills and state inspection use the remote CLI
+executor. Session seeding uses the trusted HTTP endpoints. The server-side observer
+records successful recall reads outside the container mounts.
 """
+import json
 import os
-import shutil
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 
 from app.routes.cli.remote_executor import RemoteExecutor
+from test_harness.session_recall import FIXTURE, PROJECT
 
 
 class HarnessInfraError(RuntimeError):
@@ -34,14 +35,15 @@ def _plain_client_factory(url: str, token: str | None):
     return Client(url)
 
 
-def _ephemeral_port() -> int:
+def _ephemeral_port(host: str) -> int:
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind((host, 0))
         return sock.getsockname()[1]
 
 
 class ThrowawayForgetful:
-    def __init__(self, run_dir: Path, boot_timeout: float = 120):
+    def __init__(self, run_dir: Path, boot_timeout: float = 120, *, host: str = "127.0.0.1"):
+        self.host = host
         self.run_dir = run_dir
         self.boot_timeout = boot_timeout
         self.port: int | None = None
@@ -50,7 +52,7 @@ class ThrowawayForgetful:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        return f"http://{self.host}:{self.port}"
 
     @property
     def mcp_url(self) -> str:
@@ -63,6 +65,8 @@ class ThrowawayForgetful:
             "SQLITE_MEMORY": "false",
             "SQLITE_PATH": str(self.run_dir / "forgetful.db"),
             "SKILLS_ENABLED": "true",
+            "SESSIONS_ENABLED": "true",
+            "FORGETFUL_SCOPES": "*",
             "FILES_ENABLED": "true",
             "PLANNING_ENABLED": "true",
             "EMBEDDING_PROVIDER": "FastEmbed",
@@ -75,18 +79,14 @@ class ThrowawayForgetful:
             "LOG_LEVEL": "INFO",
         })
         env.pop("FORGETFUL_TOKEN", None)
+        env.pop("TEST_HARNESS_OPENCODE_API_KEY", None)
         return env
 
     def start(self) -> None:
-        binary = shutil.which("forgetful")
-        if binary is None:
-            raise HarnessInfraError(
-                "forgetful console script not on PATH - run the harness via `uv run`",
-            )
-        self.port = _ephemeral_port()
+        self.port = _ephemeral_port(self.host)
         self._log_file = (self.run_dir / "server.log").open("w")
         self.process = subprocess.Popen(
-            [binary, "serve", "--transport", "http", "--host", "127.0.0.1",
+            [sys.executable, str(Path(__file__).with_name("serve.py")), "serve", "--transport", "http", "--host", self.host,
              "--port", str(self.port)],
             env=self._child_env(),
             cwd=self.run_dir,
@@ -133,6 +133,26 @@ class ThrowawayForgetful:
             return await executor.execute(tool_name, arguments)
         finally:
             await executor.close()
+
+    async def seed_session_recall(self):
+        fixture = json.loads(FIXTURE.read_text())
+        async with httpx.AsyncClient(base_url=self.url) as client:
+            caps = await client.get("/.well-known")
+            caps.raise_for_status()
+            if not caps.json()["capabilities"].get("sessions"):
+                raise HarnessInfraError("Session recall requires SESSIONS_ENABLED=true")
+            project = await client.post("/api/v1/projects", json={
+                "name": PROJECT, "description": "Session recall walkthrough", "project_type": "work",
+            })
+            project.raise_for_status()
+            session = await client.post("/api/v1/sessions", json={
+                **fixture["session"], "project_ids": [project.json()["id"]],
+            })
+            session.raise_for_status()
+            records = await client.post(f"/api/v1/sessions/{session.json()['id']}/records",
+                                        json={"records": fixture["records"]})
+            records.raise_for_status()
+            (self.run_dir / "recall-session-id").write_text(str(session.json()["id"]))
 
     async def seed_skills(self, skills_dir: Path, names: Iterable[str]) -> list[dict]:
         """Import skills and explicitly link their Markdown reference documents.

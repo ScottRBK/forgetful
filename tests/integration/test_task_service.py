@@ -65,7 +65,7 @@ async def test_create_task_basic(test_task_service):
             CriterionCreate(description="E2E test pass"),
         ],
     )
-    task = await task_service.create_task(user_id=user_id, task_data=task_data)
+    task = (await task_service.create_task(user_id=user_id, task_data=task_data)).task
 
     assert task is not None
     assert task.id is not None
@@ -87,14 +87,14 @@ async def test_get_task_with_criteria(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    created = await task_service.create_task(
+    created = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(
             title="Task with criteria",
             plan_id=plan.id,
             criteria=[CriterionCreate(description="Acceptance criterion A")],
         ),
-    )
+    )).task
 
     retrieved = await task_service.get_task(user_id=user_id, task_id=created.id)
 
@@ -113,10 +113,10 @@ async def test_list_tasks_by_state(test_task_service):
     plan = await _create_active_plan(plan_service, user_id)
 
     # Create two tasks (both start as TODO)
-    t1 = await task_service.create_task(
+    t1 = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Task 1", plan_id=plan.id),
-    )
+    )).task
     await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Task 2", plan_id=plan.id),
@@ -147,16 +147,16 @@ async def test_update_task_metadata(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Original", plan_id=plan.id, priority=TaskPriority.P2),
-    )
+    )).task
 
-    updated = await task_service.update_task(
+    updated = (await task_service.update_task(
         user_id=user_id,
         task_id=task.id,
         task_data=TaskUpdate(title="Renamed", priority=TaskPriority.P0),
-    )
+    )).task
 
     assert updated is not None
     assert updated.title == "Renamed"
@@ -172,10 +172,10 @@ async def test_transition_task_todo_to_doing(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Start work", plan_id=plan.id),
-    )
+    )).task
 
     transitioned = (await task_service.transition_task(
         user_id=user_id,
@@ -195,10 +195,10 @@ async def test_transition_task_invalid(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Finish me", plan_id=plan.id),
-    )
+    )).task
 
     # TODO -> doing (v1 -> v2)
     await task_service.transition_task(
@@ -226,17 +226,17 @@ async def test_claim_task_success(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Claimable", plan_id=plan.id),
-    )
+    )).task
 
-    claimed = await task_service.claim_task(
+    claimed = (await task_service.claim_task(
         user_id=user_id,
         task_id=task.id,
         agent_id="agent-007",
         expected_version=1,
-    )
+    )).task
 
     assert claimed.state == TaskState.DOING
     assert claimed.assigned_agent == "agent-007"
@@ -250,10 +250,10 @@ async def test_claim_task_version_conflict(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Contested", plan_id=plan.id),
-    )
+    )).task
 
     # First claim succeeds (version goes from 1 to 2)
     await task_service.claim_task(
@@ -280,7 +280,7 @@ async def test_transition_to_done_with_all_criteria_met(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(
             title="With criteria",
@@ -290,7 +290,7 @@ async def test_transition_to_done_with_all_criteria_met(test_task_service):
                 CriterionCreate(description="Criterion 2"),
             ],
         ),
-    )
+    )).task
 
     # Mark both criteria as met
     for criterion in task.criteria:
@@ -318,14 +318,14 @@ async def test_transition_to_done_with_unmet_criteria(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(
             title="Incomplete criteria",
             plan_id=plan.id,
             criteria=[CriterionCreate(description="Not met yet")],
         ),
-    )
+    )).task
 
     # TODO -> doing
     await task_service.transition_task(
@@ -350,20 +350,20 @@ async def test_transition_to_doing_with_unmet_deps(test_task_service):
     plan = await _create_active_plan(plan_service, user_id)
 
     # Create prerequisite task (stays in TODO)
-    prereq = await task_service.create_task(
+    prereq = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Prerequisite", plan_id=plan.id),
-    )
+    )).task
 
     # Create dependent task that depends on prereq
-    dependent = await task_service.create_task(
+    dependent = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(
             title="Dependent",
             plan_id=plan.id,
             dependency_ids=[prereq.id],
         ),
-    )
+    )).task
 
     # Trying to transition dependent to DOING should fail since prereq is not DONE
     with pytest.raises(DependencyNotMetError):
@@ -382,10 +382,10 @@ async def test_cycle_detection_self(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Self loop", plan_id=plan.id),
-    )
+    )).task
 
     with pytest.raises(CyclicDependencyError):
         await task_service.add_dependency(
@@ -400,12 +400,12 @@ async def test_cycle_detection_direct(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    a = await task_service.create_task(
+    a = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="A", plan_id=plan.id),
-    )
-    b = await task_service.create_task(
+    )).task
+    b = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="B", plan_id=plan.id),
-    )
+    )).task
 
     # A depends on B
     await task_service.add_dependency(
@@ -426,15 +426,15 @@ async def test_cycle_detection_transitive(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    a = await task_service.create_task(
+    a = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="A", plan_id=plan.id),
-    )
-    b = await task_service.create_task(
+    )).task
+    b = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="B", plan_id=plan.id),
-    )
-    c = await task_service.create_task(
+    )).task
+    c = (await task_service.create_task(
         user_id=user_id, task_data=TaskCreate(title="C", plan_id=plan.id),
-    )
+    )).task
 
     # A depends on B
     await task_service.add_dependency(
@@ -459,17 +459,17 @@ async def test_add_delete_criteria(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Criteria ops", plan_id=plan.id),
-    )
+    )).task
 
     # Add criterion
-    criterion = await task_service.add_criterion(
+    criterion = (await task_service.add_criterion(
         user_id=user_id,
         task_id=task.id,
         criterion_data=CriterionCreate(description="Must pass code review"),
-    )
+    )).criterion
     assert criterion.id is not None
     assert criterion.description == "Must pass code review"
     assert criterion.met is False
@@ -478,7 +478,7 @@ async def test_add_delete_criteria(test_task_service):
     deleted = await task_service.delete_criterion(
         user_id=user_id, criterion_id=criterion.id,
     )
-    assert deleted is True
+    assert deleted.success is True
 
     # Verify it's gone
     refreshed_task = await task_service.get_task(user_id=user_id, task_id=task.id)
@@ -492,22 +492,22 @@ async def test_verify_criterion(test_task_service):
     user_id = uuid4()
     plan = await _create_active_plan(plan_service, user_id)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(
             title="Verify criterion",
             plan_id=plan.id,
             criteria=[CriterionCreate(description="Tests pass")],
         ),
-    )
+    )).task
 
     criterion_id = task.criteria[0].id
 
-    updated_criterion = await task_service.update_criterion(
+    updated_criterion = (await task_service.update_criterion(
         user_id=user_id,
         criterion_id=criterion_id,
         criterion_data=CriterionUpdate(met=True),
-    )
+    )).criterion
 
     assert updated_criterion.met is True
     assert updated_criterion.met_at is not None
@@ -524,14 +524,14 @@ async def test_plan_auto_completion(test_task_service):
     assert plan.status == PlanStatus.ACTIVE
 
     # Create two tasks
-    t1 = await task_service.create_task(
+    t1 = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Task 1", plan_id=plan.id),
-    )
-    t2 = await task_service.create_task(
+    )).task
+    t2 = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Task 2", plan_id=plan.id),
-    )
+    )).task
 
     # Complete first task: todo -> doing -> done
     await task_service.transition_task(
@@ -565,10 +565,10 @@ async def test_plan_auto_completion_missing_plan_silent(test_task_service, monke
     user_id = uuid4()
 
     plan = await _create_active_plan(plan_service, user_id)
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user_id,
         task_data=TaskCreate(title="Only task", plan_id=plan.id),
-    )
+    )).task
 
     async def get_plan_missing(*_args, **_kwargs):
         raise NotFoundError(f"Plan with id {plan.id} not found")
@@ -603,10 +603,10 @@ async def test_user_isolation(test_task_service):
 
     plan = await _create_active_plan(plan_service, user1)
 
-    task = await task_service.create_task(
+    task = (await task_service.create_task(
         user_id=user1,
         task_data=TaskCreate(title="User1 Task", plan_id=plan.id),
-    )
+    )).task
 
     # user2 cannot get user1's task
     with pytest.raises(NotFoundError, match="not found"):
@@ -615,3 +615,51 @@ async def test_user_isolation(test_task_service):
     # user2 list for the same plan_id returns empty
     user2_tasks = await task_service.list_tasks(user_id=user2, plan_id=plan.id)
     assert len(user2_tasks) == 0
+
+
+@pytest.mark.asyncio
+async def test_task_summary_dependency_ids_across_list_paths(test_task_service):
+    """list_tasks, list_tasks_page, and list_tasks_for_user return dependency_ids matching get_task."""
+    task_service, plan_service = test_task_service
+    user_id = uuid4()
+
+    plan_a = await _create_active_plan(plan_service, user_id)
+    plan_b = await _create_active_plan(plan_service, user_id)
+
+    t1 = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Prereq 1", plan_id=plan_a.id),
+    )).task
+    t2 = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Prereq 2", plan_id=plan_a.id),
+    )).task
+    other_plan_task = (await task_service.create_task(
+        user_id=user_id, task_data=TaskCreate(title="Other plan prereq", plan_id=plan_b.id),
+    )).task
+    # Add in non-monotonic order (t2 before t1) to check the lists come back ascending
+    dependent = (await task_service.create_task(
+        user_id=user_id,
+        task_data=TaskCreate(title="Dependent", plan_id=plan_a.id, dependency_ids=[t2.id, t1.id]),
+    )).task
+    # Cross-plan dependency directly in repo (same DB shape as legacy/manual edge)
+    await task_service.task_repo.add_dependency(
+        user_id=user_id, task_id=dependent.id, depends_on_task_id=other_plan_task.id,
+    )
+
+    detail_t1 = await task_service.get_task(user_id=user_id, task_id=t1.id)
+    detail_dep = await task_service.get_task(user_id=user_id, task_id=dependent.id)
+    assert detail_t1.dependency_ids == []
+    assert detail_dep.dependency_ids == sorted([t2.id, t1.id, other_plan_task.id])
+
+    unpaged = {t.id: t for t in await task_service.list_tasks(user_id=user_id, plan_id=plan_a.id)}
+    page_items, total = await task_service.list_tasks_page(
+        user_id=user_id, plan_id=plan_a.id, limit=2, offset=1,
+    )
+    assert total == 3
+    paged = {t.id: t for t in page_items}
+    for_user = {t.id: t for t in await task_service.list_tasks_for_user(user_id=user_id, plan_ids=[plan_a.id])}
+
+    assert unpaged[t1.id].dependency_ids == []
+    assert unpaged[dependent.id].dependency_ids == detail_dep.dependency_ids
+    assert paged[dependent.id].dependency_ids == detail_dep.dependency_ids
+    assert for_user[t1.id].dependency_ids == []
+    assert for_user[dependent.id].dependency_ids == detail_dep.dependency_ids

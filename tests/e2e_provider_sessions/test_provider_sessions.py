@@ -1,4 +1,4 @@
-"""Provider waits must not prevent unrelated public requests from using the DB."""
+"""Provider waits must not hold a DB connection, so other requests can still use it."""
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 
@@ -22,15 +22,19 @@ async def blocked(provider, operation):
     provider.entered.clear()
     provider.release.clear()
     task = asyncio.create_task(operation)
+    entered = asyncio.create_task(provider.entered.wait())
     try:
-        await asyncio.wait_for(provider.entered.wait(), timeout=3)
+        # Wait for the provider pause, or for the operation to end before it gets there.
+        await asyncio.wait({entered, task}, return_when=asyncio.FIRST_COMPLETED)
+        assert provider.entered.is_set(), "operation ended before it reached the provider"
         yield task
     finally:
+        entered.cancel()
         provider.block = False
         provider.release.set()
         if not task.done():
             task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(task, entered, return_exceptions=True)
 
 
 async def create_skill(app, name="sample-skill", description="old-topic", **extra):
@@ -42,26 +46,20 @@ async def create_skill(app, name="sample-skill", description="old-topic", **extr
     return response.json()
 
 
-async def test_skill_embedding_wait_allows_another_users_read(app, monkeypatch):
-    # Arrange: both users have a real persisted skill and share a one-slot pool.
+async def test_skill_embedding_wait_holds_no_connection(app):
+    # Arrange: a real persisted skill and a one-slot pool.
     skill = await create_skill(app)
-    with acting_as_bob(monkeypatch):
-        bob = await create_skill(app, name="bobs-skill")
     url = f"/api/v1/skills/{skill['id']}"
 
-    # Act: pause Alice at the external provider, then issue Bob's ordinary GET.
+    # Act: pause the description update at the external provider, then release it.
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
-        with acting_as_bob(monkeypatch):
-            response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
-            )
-        # Assert: the read finishes before the provider is released.
-        assert response.status_code == 200
-        assert response.json()["id"] == bob["id"]
-        assert not task.done()
+        # Assert: no connection is in use while the provider waits.
+        assert app.embedding.connections_when_paused == [0]
         app.embedding.release.set()
-        updated = await asyncio.wait_for(task, timeout=3)
-        assert updated.status_code == 200
+        updated = await task
+
+    # Assert: the update is saved after the wait.
+    assert updated.status_code == 200
     assert (await app.http.get(url)).json()["description"] == "new-topic"
 
 
@@ -155,12 +153,12 @@ async def test_skill_update_preserves_unsubmitted_concurrent_patch(app):
     skill = await create_skill(app)
     url = f"/api/v1/skills/{skill['id']}"
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
-        response = await asyncio.wait_for(app.http.put(url, json={
+        response = await app.http.put(url, json={
             "content": "New independent instructions", "metadata": {"edited": "while waiting"},
-        }), timeout=1)
+        })
         assert response.status_code == 200
         app.embedding.release.set()
-        assert (await asyncio.wait_for(task, timeout=3)).status_code == 200
+        assert (await task).status_code == 200
 
     # Assert: only the submitted description was applied to a fresh row.
     saved = (await app.http.get(url)).json()
@@ -178,24 +176,22 @@ async def test_skill_update_rechecks_deleted_skill_and_project(app):
 
     # Act / Assert: deleting that project during embedding must reject the entire patch.
     async with blocked(app.embedding, app.http.put(url, json=patch)) as task:
-        deleted = await asyncio.wait_for(
-            app.http.delete(f"/api/v1/projects/{project_id}"), timeout=1,
-        )
+        deleted = await app.http.delete(f"/api/v1/projects/{project_id}")
         assert deleted.status_code == 200
         app.embedding.release.set()
-        assert (await asyncio.wait_for(task, timeout=3)).status_code == 404
+        assert (await task).status_code == 404
     assert (await app.http.get(url)).json() == skill
 
     # A deleted owned skill likewise returns NotFound, not an ORM stale-row error.
     async with blocked(app.embedding, app.http.put(url, json={"description": "new-topic"})) as task:
-        assert (await asyncio.wait_for(app.http.delete(url), timeout=1)).status_code == 200
+        assert (await app.http.delete(url)).status_code == 200
         app.embedding.release.set()
-        assert (await asyncio.wait_for(task, timeout=3)).status_code == 404
+        assert (await task).status_code == 404
     assert (await app.http.get(url)).status_code == 404
     assert await search_skills(app) == []
 
 
-async def test_skill_rerank_wait_releases_pool_and_keeps_candidate_snapshot(app, monkeypatch):
+async def test_skill_rerank_wait_releases_pool_and_keeps_candidate_snapshot(app):
     # Arrange: more matches than either backend's existing candidate limit.
     project_id = await create_project(app)
     candidates = [
@@ -204,27 +200,22 @@ async def test_skill_rerank_wait_releases_pool_and_keeps_candidate_snapshot(app,
         for i in range(8)
     ]
     await create_skill(app, name="other-project", description="old-topic")
-    with acting_as_bob(monkeypatch):
-        bob = await create_skill(app, name="bobs-skill")
     expected_index = 3 if app.backend == "SQLite" else 2
     selected = candidates[expected_index]
 
-    # Act: hold reranking while another user reads and the selected skill is renamed.
+    # Act: hold reranking while the selected skill is renamed.
     async with blocked(app.reranker, search_skills(
         app, " old-topic ", k=1, project_id=project_id,
     )) as task:
-        with acting_as_bob(monkeypatch):
-            response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
-            )
-        assert response.status_code == 200
-        renamed = await asyncio.wait_for(app.http.put(
+        # Assert: no connection is in use while the reranker waits.
+        assert app.reranker.connections_when_paused == [0]
+        renamed = await app.http.put(
             f"/api/v1/skills/{selected['id']}", json={"name": "renamed-during-rerank"},
-        ), timeout=1)
+        )
         assert renamed.status_code == 200
         assert not task.done()
         app.reranker.release.set()
-        result = await asyncio.wait_for(task, timeout=3)
+        result = await task
 
     # Assert: same candidates, text and ordering; never refetch after scoring.
     assert [s["id"] for s in result] == [selected["id"]]
@@ -269,24 +260,18 @@ async def search_memories(app, query="old-topic", k=10):
     return response.json()
 
 
-async def test_memory_embedding_wait_allows_another_users_read(app, monkeypatch):
+async def test_memory_embedding_wait_holds_no_connection(app):
     # SQLite is the unchanged control: its update session acquires lazily after embedding.
     memory = await create_memory(app)
     project_id = await create_project(app)
-    with acting_as_bob(monkeypatch):
-        bob = await create_skill(app, name="bobs-skill")
     url = f"/api/v1/memories/{memory['id']}"
     patch = {"content": "new-topic", "project_ids": [project_id]}
 
     async with blocked(app.embedding, app.http.put(url, json=patch)) as task:
-        with acting_as_bob(monkeypatch):
-            response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
-            )
-        assert response.status_code == 200
-        assert not task.done()
+        # Assert: no connection is in use while the provider waits.
+        assert app.embedding.connections_when_paused == [0]
         app.embedding.release.set()
-        assert (await asyncio.wait_for(task, timeout=3)).status_code == 200
+        assert (await task).status_code == 200
 
     saved = (await app.http.get(url)).json()
     assert saved["content"] == "new-topic"
@@ -300,7 +285,7 @@ async def test_memory_embedding_wait_allows_another_users_read(app, monkeypatch)
 
 
 @pytest.mark.parametrize("obsolete", [False, True], ids=["active", "obsolete-only"])
-async def test_reembedding_validation_wait_allows_another_users_read(app, monkeypatch, obsolete):
+async def test_reembedding_validation_wait_holds_no_connection(app, obsolete):
     # Arrange: the empty workflow succeeds without an embedding call.
     service = app.runtime.services.re_embedding
     assert (await service.validate()).all_passed
@@ -313,21 +298,15 @@ async def test_reembedding_validation_wait_allows_another_users_read(app, monkey
     if obsolete:
         assert (await app.http.delete(url)).status_code == 200
     before = (await app.http.get(url)).json()
-    with acting_as_bob(monkeypatch):
-        bob = await create_skill(app, name="bobs-skill")
     # Batch embedding uses the whole memory. Gate only the title-only validation call.
     app.embedding.block_text = memory["title"]
 
-    # Act: the full rebuild reaches search validation, then another user reads.
+    # Act: the full rebuild reaches search validation and pauses at the provider.
     async with blocked(app.embedding, service.re_embed_all()) as task:
-        with acting_as_bob(monkeypatch):
-            response = await asyncio.wait_for(
-                app.http.get(f"/api/v1/skills/{bob['id']}"), timeout=1,
-            )
-        assert response.status_code == 200
-        assert not task.done()
+        # Assert: no connection is in use while the provider waits.
+        assert app.embedding.connections_when_paused == [0]
         app.embedding.release.set()
-        result = await asyncio.wait_for(task, timeout=3)
+        result = await task
 
     # Assert: normal and obsolete-only storage still validate; content is untouched.
     assert result.total_processed == result.total_memories == 1

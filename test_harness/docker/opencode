@@ -1,0 +1,3 @@
+#!/bin/sh
+# Keep the OpenCode subprocess and its output pipes scoped to one AgentShell turn.
+exec /usr/local/share/npm-global/bin/opencode --standalone "$@"

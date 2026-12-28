@@ -8,9 +8,19 @@ from sqlalchemy import func, select
 
 from app.config.logging_config import logging
 from app.exceptions import NotFoundError
-from app.models.file_models import File, FileCreate, FileSummary, FileUpdate
+from app.models.file_models import (
+    File,
+    FileCreate,
+    FileSummary,
+    FileTitleEntry,
+    FileUpdate,
+)
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
-from app.repositories.postgres.postgres_tables import FilesTable
+from app.repositories.postgres.postgres_tables import (
+    FilesTable,
+    MemoryTable,
+    memory_file_association,
+)
 from app.repositories.postgres.project_reference import ensure_project_owned
 from app.repositories.postgres.resource_rows import build_file_row, file_model
 
@@ -209,6 +219,32 @@ class PostgresFileRepository:
             result = await session.execute(stmt)
             return [FileSummary.model_validate(row) for row in result.mappings().all()], total or 0
 
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            file_ids: list[int],
+    ) -> list[FileTitleEntry]:
+        """Return id and title for the caller-owned files among these ids.
+
+        The entry's ``title`` is the file's ``filename``, because files have no
+        title field. Ids that are missing or owned by another user are omitted.
+        """
+        if not file_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            rows = (await session.execute(
+                select(FilesTable.id, FilesTable.filename).where(
+                    FilesTable.user_id == user_id,
+                    FilesTable.id.in_(file_ids),
+                ),
+            )).all()
+        by_id = {row[0]: row[1] for row in rows}
+        return [
+            FileTitleEntry(id=file_id, title=by_id[file_id])
+            for file_id in file_ids
+            if file_id in by_id
+        ]
+
     async def update_file(
         self,
         user_id: UUID,
@@ -324,3 +360,64 @@ class PostgresFileRepository:
     def _to_file_model(file_table: FilesTable) -> File:
         """Convert ORM model to Pydantic model, encoding data as base64"""
         return file_model(file_table)
+
+    async def get_file_memories(
+        self,
+        user_id: UUID,
+        file_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific file
+
+        Args:
+            user_id: User ID for ownership verification
+            file_id: File ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples ordered by memory_id
+
+        Raises:
+            NotFoundError: If file not found or not owned by user
+        """
+        try:
+            async with self.db_adapter.session(user_id) as session:
+                # First verify the file exists and is owned by user
+                file_stmt = select(FilesTable.id).where(
+                    FilesTable.id == file_id,
+                    FilesTable.user_id == user_id,
+                )
+                file_result = await session.execute(file_stmt)
+                if file_result.scalar_one_or_none() is None:
+                    raise NotFoundError(f"File {file_id} not found")
+
+                # Query the association table for memory id/title pairs
+                stmt = select(
+                    memory_file_association.c.memory_id,
+                    MemoryTable.title,
+                ).select_from(
+                    memory_file_association,
+                ).join(
+                    MemoryTable,
+                    MemoryTable.id == memory_file_association.c.memory_id,
+                ).where(
+                    memory_file_association.c.file_id == file_id,
+                    MemoryTable.user_id == user_id,
+                ).order_by(
+                    memory_file_association.c.memory_id,
+                )
+
+                result = await session.execute(stmt)
+                return [(row.memory_id, row.title) for row in result]
+
+        except NotFoundError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed to get file memories",
+                exc_info=True,
+                extra={
+                    "user_id": str(user_id),
+                    "file_id": file_id,
+                    "error": str(e),
+                },
+            )
+            raise

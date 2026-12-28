@@ -293,3 +293,9 @@ class CodeArtifactSummary(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CodeArtifactTitleEntry(BaseModel):
+    """Minimal identity of a code artifact, for resolving references without a full read."""
+    id: int
+    title: str

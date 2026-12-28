@@ -13,7 +13,7 @@ from app.version import get_version
 # Tokens that route to the subcommand tree. Bare invocations and legacy flags
 # (--transport, --re-embed, --version) never appear here, so they fall through
 # to the legacy launcher permanently.
-KNOWN = {"serve", "re-embed", "tools", "call", "auth", "memory", "project"}
+KNOWN = {"serve", "re-embed", "tools", "call", "auth", "memory", "project", "session"}
 
 
 def _json_object(value: str) -> dict:
@@ -182,6 +182,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     memory_recent.add_argument("-p", "--project", help="Project id or name filter")
 
+    session = subparsers.add_parser("session", help="Recall previous agent sessions")
+    session_sub = session.add_subparsers(dest="session_command", required=True)
+    listing = session_sub.add_parser("list", parents=[output_flags], help="Find previous sessions")
+    listing.add_argument("-p", "--project", help="Project ID or name")
+    listing.add_argument("--cwd")
+    listing.add_argument("--agent")
+    listing.add_argument("--limit", type=int)
+    listing.add_argument("--offset", type=int)
+    for name in ("get", "records", "turns"):
+        command = session_sub.add_parser(name, parents=[output_flags])
+        command.add_argument("session_id", type=int)
+        if name != "get":
+            command.add_argument("--stream-id")
+            command.add_argument("--cursor")
+            command.add_argument("--newest-first", action="store_true")
+            limits = command.add_mutually_exclusive_group()
+            limits.add_argument("--limit", type=int)
+            if name == "turns":
+                limits.add_argument("--latest", type=int, help="Show the latest N turns first")
+            else:
+                command.add_argument("--full", action="store_true")
+
     project = subparsers.add_parser("project", help="Curated project commands")
     project_sub = project.add_subparsers(dest="project_command", required=True)
     project_sub.add_parser("list", parents=[output_flags], help="List all projects")
@@ -234,7 +256,7 @@ async def _run_tool_command(args) -> int:
         return 1
 
     try:
-        if args.command in {"memory", "project"}:
+        if args.command in {"memory", "project", "session"}:
             from app.routes.cli import verbs
 
             payload, human = await verbs.run(executor, args)
@@ -264,7 +286,7 @@ def dispatch(argv, *, serve_runner, reembed_runner):
         return serve_runner(transport=args.transport, host=args.host, port=args.port)
     if args.command == "re-embed":
         return asyncio.run(reembed_runner(args))
-    if args.command in {"tools", "call", "memory", "project"}:
+    if args.command in {"tools", "call", "memory", "project", "session"}:
         return asyncio.run(_run_tool_command(args))
     if args.command == "auth":
         return asyncio.run(_run_auth_command(args))

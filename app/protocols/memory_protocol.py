@@ -3,7 +3,13 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
-from app.models.memory_models import Memory, MemoryCreate, MemoryScore, MemoryUpdate
+from app.models.memory_models import (
+    Memory,
+    MemoryCreate,
+    MemoryScore,
+    MemoryTitleEntry,
+    MemoryUpdate,
+)
 
 
 @dataclass
@@ -25,7 +31,7 @@ class MemoryRepository(Protocol):
             self,
             user_id: UUID,
             query: str,
-            query_context: str,
+            query_context: str | None,
             k: int,
             importance_threshold: int | None,
             project_ids: list[int] | None,
@@ -37,7 +43,7 @@ class MemoryRepository(Protocol):
             self,
             user_id: UUID,
             query: str,
-            query_context: str,
+            query_context: str | None,
             k: int,
             importance_threshold: int | None,
             project_ids: list[int] | None,
@@ -166,6 +172,18 @@ class MemoryRepository(Protocol):
         Returns:
             Tuple of (memories, total_count) where total_count is
             the count BEFORE limit/offset applied (for pagination)
+        """
+        ...
+
+    async def list_titles_by_ids(
+            self,
+            user_id: UUID,
+            memory_ids: list[int],
+    ) -> list[MemoryTitleEntry]:
+        """Return id and title for the caller-owned memories among these ids.
+
+        Ids that are missing or owned by another user are omitted. Obsolete
+        memories are included, because a reference still has a title to render.
         """
         ...
 

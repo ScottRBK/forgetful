@@ -387,6 +387,12 @@ class Task(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class TaskTitleEntry(BaseModel):
+    """Minimal identity of a task, for resolving references without a full read."""
+    id: int
+    title: str
+
+
 class TaskSummary(BaseModel):
     """Lightweight task model for list operations."""
     id: int
@@ -399,6 +405,7 @@ class TaskSummary(BaseModel):
     criteria_met: int = 0
     criteria_total: int = 0
     blocked: bool = False
+    dependency_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

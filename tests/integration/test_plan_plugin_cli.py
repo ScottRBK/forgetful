@@ -58,6 +58,26 @@ def test_local_cli_plan_policy(plan_runtime, capsys, marker):
         assert read_code == 0 and "plugin_warnings" not in read
 
 
+@pytest.mark.parametrize("marker", ["plain", "warn"])
+def test_local_cli_plan_delete(plan_runtime, capsys, marker):
+    # A "blocked" or "error" plan cannot be created, so the CLI cannot reach those delete paths;
+    # test_plan_plugin_transports covers their MCP error mapping.
+    code, project = cli_call(capsys, "create_project", {
+        "name": "Local CLI plan delete", "description": "Real local parser",
+        "project_type": "development",
+    })
+    assert code == 0
+    code, plan = cli_call(capsys, "create_plan", {"project_id": project["id"], "title": marker})
+    assert code == 0
+
+    code, payload = cli_call(capsys, "delete_plan", {"plan_id": plan["id"]})
+
+    check_payload(code, payload, marker)
+    assert payload["success"] is True
+    read_code, read = cli_call(capsys, "get_plan", {"plan_id": plan["id"]})
+    assert read_code == 1 and "not found" in read["error"]
+
+
 def isolated_env(home):
     """Real platform lookups, all redirected below one synthetic home."""
     # Windows expands known folders from USERPROFILE and verifies they exist.

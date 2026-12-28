@@ -669,6 +669,60 @@ async def test_remove_dependency_e2e(mcp_client):
     assert task_b_id not in a_data.data["dependency_ids"]
 
 
+# ---- Task Deletion ----
+
+@pytest.mark.asyncio
+async def test_delete_task_e2e(mcp_client):
+    """Deleting a task removes it and the dependency edges that point at it"""
+    project_id = await _create_project(mcp_client, "task-delete-proj")
+    plan_id = await _create_active_plan(mcp_client, project_id)
+    blocker = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "create_task", "arguments": {"plan_id": plan_id, "title": "Delete me"}},
+    )
+    dependent = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "create_task", "arguments": {"plan_id": plan_id, "title": "Keep me"}},
+    )
+    blocker_id = blocker.data["id"]
+    dependent_id = dependent.data["id"]
+    await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {
+            "tool_name": "add_dependency",
+            "arguments": {"task_id": dependent_id, "depends_on_task_id": blocker_id},
+        },
+    )
+
+    delete_result = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "delete_task", "arguments": {"task_id": blocker_id}},
+    )
+
+    assert delete_result.data == {"success": True}
+    with pytest.raises(ToolError, match="not found"):
+        await mcp_client.call_tool(
+            "execute_forgetful_tool",
+            {"tool_name": "get_task", "arguments": {"task_id": blocker_id}},
+        )
+    remaining = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "get_task", "arguments": {"task_id": dependent_id}},
+    )
+    assert remaining.data["dependency_ids"] == []
+
+
+@pytest.mark.asyncio
+async def test_delete_task_missing_id_e2e(mcp_client):
+    """Deleting a task that does not exist reports failure without an error"""
+    result = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "delete_task", "arguments": {"task_id": 999999}},
+    )
+
+    assert result.data == {"success": False}
+
+
 # ---- Plan Auto-Completion ----
 
 @pytest.mark.asyncio
@@ -760,7 +814,7 @@ async def test_task_discover_tools_e2e(mcp_client):
     task_tools = result.data["tools_by_category"]["task"]
     tool_names = [t["name"] for t in task_tools]
     expected = [
-        "create_task", "update_task", "get_task", "query_tasks",
+        "create_task", "update_task", "delete_task", "get_task", "query_tasks",
         "claim_task", "transition_task",
         "add_criterion", "verify_criterion", "delete_criterion",
         "add_dependency", "remove_dependency",

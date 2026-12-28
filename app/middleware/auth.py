@@ -15,6 +15,7 @@ from starlette.requests import Request
 from app.config.settings import settings
 from app.models.user_models import User, UserCreate
 from app.services.user_service import UserService
+from app.utils.token_scopes import scope_claim_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class CacheEntry:
     """Cached token validation result."""
     user: User
     expires_at: float
+    scopes: frozenset[str] = frozenset()
 
 
 class TokenCache:
@@ -31,7 +33,7 @@ class TokenCache:
 
     Security considerations:
     - Stores SHA-256 hash of tokens, never raw tokens
-    - Caches User objects only, not sensitive token data
+    - Caches the resolved user and verified scope claims
     - TTL prevents stale sessions
     - Size limit prevents memory exhaustion
     """
@@ -50,6 +52,10 @@ class TokenCache:
 
     async def get(self, token: str) -> User | None:
         """Get cached user for token, or None if not cached/expired."""
+        entry = await self.get_entry(token)
+        return entry.user if entry else None
+
+    async def get_entry(self, token: str) -> CacheEntry | None:
         key = self._hash_token(token)
         async with self._lock:
             if key not in self._cache:
@@ -66,9 +72,9 @@ class TokenCache:
             # Move to end (LRU)
             self._cache.move_to_end(key)
             self._hits += 1
-            return entry.user
+            return entry
 
-    async def set(self, token: str, user: User, token_expires_at: float | None = None) -> None:
+    async def set(self, token: str, user: User, token_expires_at: float | None = None, *, scopes=frozenset()) -> None:
         """Cache user for token.
 
         Args:
@@ -97,7 +103,7 @@ class TokenCache:
                 while len(self._cache) >= self._max_size:
                     self._cache.popitem(last=False)
 
-            self._cache[key] = CacheEntry(user=user, expires_at=expires_at)
+            self._cache[key] = CacheEntry(user=user, expires_at=expires_at, scopes=scopes)
             self._cache.move_to_end(key)
 
     async def invalidate(self, token: str) -> None:
@@ -175,7 +181,22 @@ async def get_user_from_auth(ctx: Context) -> User:
     return await user_service.get_or_create_user(user=user)
 
 
-async def get_user_from_request(request: Request, mcp: FastMCP) -> User:
+def _check_scope(required, scopes, *, token_required):
+    if required is None:
+        return
+    action = required.split(":")[0]
+    allowed = {"*", action, required}
+    ceiling = {s.strip() for s in settings.FORGETFUL_SCOPES.split(",")}
+    if not allowed.intersection(ceiling):
+        raise PermissionError(f"Instance requires {required}")
+    if token_required:
+        if action == "write" and required not in scopes:
+            raise PermissionError(f"Token needs explicit {required}")
+        if action == "read" and scopes and not allowed.intersection(scopes):
+            raise PermissionError(f"Token needs {required}")
+
+
+async def get_user_from_request(request: Request, mcp: FastMCP, *, required_scope: str | None = None) -> User:
     """Get user for HTTP routes (non-MCP endpoints).
 
     This is the HTTP equivalent of get_user_from_auth() for MCP tools.
@@ -201,6 +222,7 @@ async def get_user_from_request(request: Request, mcp: FastMCP) -> User:
 
     # Check if auth is configured via mcp.auth (more reliable than env var)
     if not mcp.auth:
+        _check_scope(required_scope, frozenset(), token_required=False)
         # No auth configured - use default user (no caching needed)
         logger.debug("HTTP auth disabled (mcp.auth not configured) - using default user")
         default_user = UserCreate(
@@ -221,10 +243,11 @@ async def get_user_from_request(request: Request, mcp: FastMCP) -> User:
     # Check cache first (if enabled and cache exists)
     cache: TokenCache | None = getattr(mcp, "token_cache", None)
     if cache and settings.TOKEN_CACHE_ENABLED:
-        cached_user = await cache.get(token)
-        if cached_user:
+        entry = await cache.get_entry(token)
+        if entry:
+            _check_scope(required_scope, entry.scopes, token_required=True)
             logger.debug("Token cache HIT - returning cached user")
-            return cached_user
+            return entry.user
         logger.debug("Token cache MISS - validating token")
 
     # Cache miss or disabled - validate token via provider
@@ -233,6 +256,9 @@ async def get_user_from_request(request: Request, mcp: FastMCP) -> User:
 
     if access_token is None:
         raise ValueError("Invalid or expired token")
+
+    scopes = frozenset(scope for item in scope_claim_tokens(access_token.claims) for scope in item.split(","))
+    _check_scope(required_scope, scopes, token_required=True)
 
     # Extract claims and provision user (same pattern as MCP auth)
     claims = access_token.claims
@@ -252,7 +278,7 @@ async def get_user_from_request(request: Request, mcp: FastMCP) -> User:
     # Cache the validated user
     if cache and settings.TOKEN_CACHE_ENABLED:
         # Cap the entry at the token's own expiry so a cache hit never outlives the token
-        await cache.set(token, user, token_expires_at=getattr(access_token, "expires_at", None))
+        await cache.set(token, user, token_expires_at=getattr(access_token, "expires_at", None), scopes=scopes)
         logger.debug(f"Token cached (TTL: {settings.TOKEN_CACHE_TTL_SECONDS}s)")
 
     return user

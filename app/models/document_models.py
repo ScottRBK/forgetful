@@ -317,3 +317,9 @@ class DocumentSummary(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DocumentTitleEntry(BaseModel):
+    """Minimal identity of a document, for resolving references without a full read."""
+    id: int
+    title: str

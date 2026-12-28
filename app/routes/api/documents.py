@@ -21,7 +21,8 @@ from app.models.document_models import (
     DocumentUpdate,
 )
 from app.routes.api.list_pagination import parse_list_pagination
-from app.routes.api.params import parse_path_int
+from app.routes.api.params import parse_int_list_param, parse_path_int
+from app.routes.api.write_guard import writes_enabled_only
 from app.routes.write_plugin_responses import (
     DocumentDeleteResponse,
     DocumentWriteResponse,
@@ -86,6 +87,32 @@ def register(mcp: FastMCP):
             "offset": offset,
         })
 
+    @mcp.custom_route("/api/v1/documents/resolve", methods=["GET"])
+    async def resolve_documents(request: Request) -> JSONResponse:
+        """Resolve document IDs to titles.
+
+        Registered before /api/v1/documents/{document_id} so the literal path wins.
+        """
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            document_ids = parse_int_list_param(request.query_params, "ids", 100)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if document_ids is None:
+            return JSONResponse({"error": "ids query param is required"}, status_code=400)
+
+        entries = await mcp.document_service.list_titles_by_ids(
+            user_id=user.id,
+            document_ids=document_ids,
+        )
+        return JSONResponse({
+            "documents": [entry.model_dump(mode="json") for entry in entries],
+        })
+
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["GET"])
     async def get_document(request: Request) -> JSONResponse:
         """Get a single document by ID."""
@@ -109,7 +136,35 @@ def register(mcp: FastMCP):
 
         return JSONResponse(document.model_dump(mode="json"))
 
+    @mcp.custom_route("/api/v1/documents/{document_id}/memories", methods=["GET"])
+    async def get_document_memories(request: Request) -> JSONResponse:
+        """Get all memories linked to a document."""
+        try:
+            user = await get_user_from_request(request, mcp)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+        try:
+            document_id = parse_path_int(request, "document_id")
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+        try:
+            memory_ids, count, memories = await mcp.document_service.get_document_memories(
+                user_id=user.id,
+                document_id=document_id,
+            )
+        except NotFoundError:
+            return JSONResponse({"error": "Document not found"}, status_code=404)
+
+        return JSONResponse({
+            "memory_ids": memory_ids,
+            "count": count,
+            "memories": [{"id": mid, "title": title} for mid, title in memories],
+        })
+
     @mcp.custom_route("/api/v1/documents", methods=["POST"])
+    @writes_enabled_only
     async def create_document(request: Request) -> JSONResponse:
         """Create a new document."""
         try:
@@ -141,6 +196,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"), status_code=201)
 
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["PUT"])
+    @writes_enabled_only
     async def update_document(request: Request) -> JSONResponse:
         """Update an existing document."""
         try:
@@ -178,6 +234,7 @@ def register(mcp: FastMCP):
         return JSONResponse(response.model_dump(mode="json"))
 
     @mcp.custom_route("/api/v1/documents/{document_id}", methods=["DELETE"])
+    @writes_enabled_only
     async def delete_document(request: Request) -> JSONResponse:
         """Delete a document."""
         try:

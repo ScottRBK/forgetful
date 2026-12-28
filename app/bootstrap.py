@@ -125,6 +125,11 @@ def create_repositories(db_adapter, embeddings_adapter, reranker_adapter):
             "activity": PostgresActivityRepository(db_adapter=db_adapter),
         }
 
+        if settings.SESSIONS_ENABLED:
+            from app.repositories.postgres import postgres_tables
+            from app.repositories.session_repository import SqlSessionRepository
+            repos["session"] = SqlSessionRepository(db_adapter, postgres_tables, sqlite=False)
+
         if settings.FILES_ENABLED:
             from app.repositories.postgres.file_repository import PostgresFileRepository
             repos["file"] = PostgresFileRepository(db_adapter=db_adapter)
@@ -171,6 +176,11 @@ def create_repositories(db_adapter, embeddings_adapter, reranker_adapter):
             "activity": SqliteActivityRepository(db_adapter=db_adapter),
         }
 
+        if settings.SESSIONS_ENABLED:
+            from app.repositories.session_repository import SqlSessionRepository
+            from app.repositories.sqlite import sqlite_tables
+            repos["session"] = SqlSessionRepository(db_adapter, sqlite_tables, sqlite=True)
+
         if settings.FILES_ENABLED:
             from app.repositories.sqlite.file_repository import SqliteFileRepository
             repos["file"] = SqliteFileRepository(db_adapter=db_adapter)
@@ -206,6 +216,7 @@ class Services:
     graph: Any
     activity: Any
     re_embedding: Any
+    session: Any | None = None
     file: Any | None = None
     skill: Any | None = None
     plan: Any | None = None
@@ -230,19 +241,29 @@ async def build_runtime() -> Runtime:
     """Build the full runtime stack: adapters -> repos -> services -> registry -> scopes."""
     from app.config.plan_plugin import load_plan_plugin
     from app.config.write_plugin import (
+        load_code_artifact_plugin,
         load_document_plugin,
         load_entity_plugin,
         load_entity_relationship_plugin,
+        load_file_plugin,
         load_memory_link_plugin,
+        load_skill_plugin,
+        load_task_plugin,
         load_write_plugin,
+    )
+    from app.services.code_artifact_write_plugin_service import (
+        CodeArtifactWritePluginService,
     )
     from app.services.document_write_plugin_service import DocumentWritePluginService
     from app.services.entity_relationship_plugin_service import (
         EntityRelationshipPluginService,
     )
     from app.services.entity_write_plugin_service import EntityWritePluginService
+    from app.services.file_write_plugin_service import FileWritePluginService
     from app.services.memory_link_service import MemoryLinkService
     from app.services.plan_write_plugin_service import PlanWritePluginService
+    from app.services.skill_write_plugin_service import SkillWritePluginService
+    from app.services.task_write_plugin_service import TaskWritePluginService
     from app.services.write_plugin_service import WritePluginService
 
     link_registration = load_memory_link_plugin(settings)
@@ -250,7 +271,11 @@ async def build_runtime() -> Runtime:
     entity_plugin = load_entity_plugin(settings)
     document_plugin = load_document_plugin(settings)
     relationship_registration = load_entity_relationship_plugin(settings)
+    code_artifact_registration = load_code_artifact_plugin(settings)
+    file_registration = load_file_plugin(settings)
+    skill_registration = load_skill_plugin(settings)
     plan_registration = load_plan_plugin(settings)
+    task_registration = load_task_plugin(settings)
     plugin_logger_states = {}
     for registration, reference in (
         (plugin, settings.MEMORY_WRITE_PLUGIN),
@@ -258,7 +283,11 @@ async def build_runtime() -> Runtime:
         (entity_plugin, settings.ENTITY_WRITE_PLUGIN),
         (document_plugin, settings.DOCUMENT_WRITE_PLUGIN),
         (relationship_registration, settings.ENTITY_RELATIONSHIP_PLUGIN),
+        (code_artifact_registration, settings.CODE_ARTIFACT_WRITE_PLUGIN),
+        (file_registration, settings.FILE_WRITE_PLUGIN),
+        (skill_registration, settings.SKILL_WRITE_PLUGIN),
         (plan_registration, settings.PLAN_WRITE_PLUGIN),
+        (task_registration, settings.TASK_WRITE_PLUGIN),
     ):
         if registration is None:
             continue
@@ -292,10 +321,30 @@ async def build_runtime() -> Runtime:
         timeout_seconds=settings.ENTITY_RELATIONSHIP_PLUGIN_TIMEOUT_SECONDS,
     ) if relationship_registration is not None else None)
 
+    code_artifact_write_plugin = (CodeArtifactWritePluginService(
+        code_artifact_registration, mode=settings.CODE_ARTIFACT_WRITE_PLUGIN_MODE,
+        timeout_seconds=settings.CODE_ARTIFACT_WRITE_PLUGIN_TIMEOUT_SECONDS,
+    ) if code_artifact_registration is not None else None)
+
+    file_write_plugin = (FileWritePluginService(
+        file_registration, mode=settings.FILE_WRITE_PLUGIN_MODE,
+        timeout_seconds=settings.FILE_WRITE_PLUGIN_TIMEOUT_SECONDS,
+    ) if file_registration is not None else None)
+
+    skill_write_plugin = (SkillWritePluginService(
+        skill_registration, mode=settings.SKILL_WRITE_PLUGIN_MODE,
+        timeout_seconds=settings.SKILL_WRITE_PLUGIN_TIMEOUT_SECONDS,
+    ) if skill_registration is not None else None)
+
     plan_plugin = (PlanWritePluginService(
         plan_registration, mode=settings.PLAN_WRITE_PLUGIN_MODE,
         timeout_seconds=settings.PLAN_WRITE_PLUGIN_TIMEOUT_SECONDS,
     ) if plan_registration is not None else None)
+
+    task_write_plugin = (TaskWritePluginService(
+        task_registration, mode=settings.TASK_WRITE_PLUGIN_MODE,
+        timeout_seconds=settings.TASK_WRITE_PLUGIN_TIMEOUT_SECONDS,
+    ) if task_registration is not None else None)
 
     check_first_run_models()
 
@@ -318,6 +367,10 @@ async def build_runtime() -> Runtime:
         logging.getLogger("app.services.document_write_plugin_service").disabled = False
         logging.getLogger("app.services.entity_relationship_plugin_service").disabled = False
         logging.getLogger("app.services.plan_write_plugin_service").disabled = False
+        logging.getLogger("app.services.code_artifact_write_plugin_service").disabled = False
+        logging.getLogger("app.services.file_write_plugin_service").disabled = False
+        logging.getLogger("app.services.skill_write_plugin_service").disabled = False
+        logging.getLogger("app.services.task_write_plugin_service").disabled = False
         logging.getLogger("app.services.memory_link_service").disabled = False
         for plugin_logger, was_disabled in plugin_logger_states.items():
             plugin_logger.disabled = was_disabled
@@ -362,7 +415,10 @@ async def build_runtime() -> Runtime:
         if event_bus is not None:
             memory_service.register_access_tracking_handlers(event_bus)
         project_service = ProjectService(repos["project"], event_bus=event_bus)
-        code_artifact_service = CodeArtifactService(repos["code_artifact"], event_bus=event_bus)
+        code_artifact_service = CodeArtifactService(
+            repos["code_artifact"], event_bus=event_bus,
+            write_plugin=code_artifact_write_plugin,
+        )
         document_service = DocumentService(
             repos["document"], event_bus=event_bus, write_plugin=document_write_plugin,
         )
@@ -375,7 +431,9 @@ async def build_runtime() -> Runtime:
 
         if settings.FILES_ENABLED:
             from app.services.file_service import FileService
-            file_service = FileService(repos["file"], event_bus=event_bus)
+            file_service = FileService(
+                repos["file"], event_bus=event_bus, write_plugin=file_write_plugin,
+            )
             logger.info("Files feature enabled")
         else:
             logger.info("Files feature disabled (FILES_ENABLED=false)")
@@ -385,7 +443,9 @@ async def build_runtime() -> Runtime:
 
         if settings.SKILLS_ENABLED:
             from app.services.skill_service import SkillService
-            skill_service = SkillService(repos["skill"], event_bus=event_bus)
+            skill_service = SkillService(
+                repos["skill"], event_bus=event_bus, write_plugin=skill_write_plugin,
+            )
             logger.info("Skills feature enabled")
         else:
             logger.info("Skills feature disabled (SKILLS_ENABLED=false)")
@@ -403,7 +463,10 @@ async def build_runtime() -> Runtime:
                 repos["plan"], event_bus=event_bus, plan_plugin=plan_plugin,
                 project_repo=repos["project"],
             )
-            task_service = TaskService(repos["task"], plan_service=plan_service, event_bus=event_bus)
+            task_service = TaskService(
+                repos["task"], plan_service=plan_service, event_bus=event_bus,
+                write_plugin=task_write_plugin,
+            )
             logger.info("Planning feature enabled")
         else:
             logger.info("Planning feature disabled (PLANNING_ENABLED=false)")
@@ -420,9 +483,15 @@ async def build_runtime() -> Runtime:
             task_service=task_service,
         )
 
+        session_service = None
+        if settings.SESSIONS_ENABLED:
+            from app.services.session_service import SessionService
+            session_service = SessionService(repos["session"])
+
         registry = ToolRegistry()
         register_all_tools_metadata(
             registry=registry,
+            session_service=session_service,
             user_service=user_service,
             memory_service=memory_service,
             re_embedding_service=re_embedding_service,
@@ -457,6 +526,7 @@ async def build_runtime() -> Runtime:
             graph=graph_service,
             activity=activity_service,
             re_embedding=re_embedding_service,
+            session=session_service,
             file=file_service,
             skill=skill_service,
             plan=plan_service,

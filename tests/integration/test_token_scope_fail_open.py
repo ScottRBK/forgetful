@@ -254,3 +254,10 @@ class TestDenyIsLogged:
         ), patch("app.routes.mcp.scope_resolver.logger") as mock_logger:
             _extract_token_scopes(ctx)
         mock_logger.warning.assert_not_called()
+
+
+def test_empty_explicit_ceiling_never_falls_back_to_all_tools(registry):
+    ctx = _make_ctx(registry)
+    ctx.fastmcp._instance_permitted_tools = set()
+    with patch("fastmcp.server.dependencies.get_access_token", return_value=_token({"scope": "*"})):
+        assert get_effective_scopes(ctx)[0] == set()

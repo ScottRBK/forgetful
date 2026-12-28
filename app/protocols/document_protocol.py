@@ -10,6 +10,7 @@ from app.models.document_models import (
     Document,
     DocumentCreate,
     DocumentSummary,
+    DocumentTitleEntry,
     DocumentUpdate,
 )
 
@@ -90,6 +91,17 @@ class DocumentRepository(Protocol):
         """Return a bounded summary page and the full matching count."""
         ...
 
+    async def list_titles_by_ids(
+        self,
+        user_id: UUID,
+        document_ids: list[int],
+    ) -> list[DocumentTitleEntry]:
+        """Return id and title for the caller-owned documents among these ids.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        ...
+
     async def update_document(
         self,
         user_id: UUID,
@@ -129,5 +141,24 @@ class DocumentRepository(Protocol):
 
         Returns:
             True if deleted, False if not found or not owned by user
+        """
+        ...
+
+    async def get_document_memories(
+        self,
+        user_id: UUID,
+        document_id: int,
+    ) -> list[tuple[int, str]]:
+        """Get all memories linked to a specific document
+
+        Args:
+            user_id: User ID for ownership verification
+            document_id: Document ID to get memories for
+
+        Returns:
+            List of (memory_id, title) tuples for memories linked to this document
+
+        Raises:
+            NotFoundError: If document not found or not owned by user
         """
         ...

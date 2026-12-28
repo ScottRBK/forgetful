@@ -297,6 +297,50 @@ async def test_get_plan_invalid_id_e2e(mcp_client):
 
 
 @pytest.mark.asyncio
+async def test_delete_plan_e2e(mcp_client):
+    """Deleting a plan removes it and the tasks it contains"""
+    project_id = await _create_project(mcp_client, "plan-delete-proj")
+    plan = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "create_plan", "arguments": {"project_id": project_id, "title": "Delete me"}},
+    )
+    plan_id = plan.data["id"]
+    task = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "create_task", "arguments": {"plan_id": plan_id, "title": "Goes with plan"}},
+    )
+    task_id = task.data["id"]
+
+    delete_result = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "delete_plan", "arguments": {"plan_id": plan_id}},
+    )
+
+    assert delete_result.data == {"success": True}
+    with pytest.raises(ToolError, match="not found"):
+        await mcp_client.call_tool(
+            "execute_forgetful_tool",
+            {"tool_name": "get_plan", "arguments": {"plan_id": plan_id}},
+        )
+    with pytest.raises(ToolError, match="not found"):
+        await mcp_client.call_tool(
+            "execute_forgetful_tool",
+            {"tool_name": "get_task", "arguments": {"task_id": task_id}},
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_plan_missing_id_e2e(mcp_client):
+    """Deleting a plan that does not exist reports failure without an error"""
+    result = await mcp_client.call_tool(
+        "execute_forgetful_tool",
+        {"tool_name": "delete_plan", "arguments": {"plan_id": 999999}},
+    )
+
+    assert result.data == {"success": False}
+
+
+@pytest.mark.asyncio
 async def test_plan_discover_tools_e2e(mcp_client):
     """Test that plan tools appear in discover_forgetful_tools"""
     result = await mcp_client.call_tool(
@@ -311,3 +355,4 @@ async def test_plan_discover_tools_e2e(mcp_client):
     assert "get_plan" in tool_names
     assert "list_plans" in tool_names
     assert "update_plan" in tool_names
+    assert "delete_plan" in tool_names

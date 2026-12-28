@@ -29,6 +29,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from app.repositories.session_tables import session_tables
+
 
 class Base(DeclarativeBase):
     """Base Class for all ORM models"""
@@ -1112,6 +1114,7 @@ class TasksTable(Base):
         foreign_keys="TaskDependenciesTable.task_id",
         back_populates="task",
         cascade="all, delete-orphan",
+        order_by="TaskDependenciesTable.depends_on_task_id",
     )
 
     __table_args__ = (
@@ -1255,3 +1258,5 @@ skill_bundle_resources = Table(
         name="ck_skill_bundle_resource_kind",
     ),
 )
+
+agent_sessions, agent_session_records, agent_session_projects = session_tables(Base.metadata)

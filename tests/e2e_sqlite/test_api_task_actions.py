@@ -26,6 +26,8 @@ async def action_client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PLANNING_ENABLED", True)
     monkeypatch.setattr(settings, "ACTIVITY_ENABLED", False)
     monkeypatch.setattr(settings, "MEMORY_WRITE_PLUGIN", "")
+    # This app exercises REST writes, which are gated on REST_WRITES_ENABLED (ships true).
+    monkeypatch.setattr(settings, "REST_WRITES_ENABLED", True)
     monkeypatch.setattr(bootstrap, "get_embedding_adapter", FixedEmbeddings)
     monkeypatch.setattr(bootstrap, "get_reranker_adapter", lambda: None)
     monkeypatch.setattr(bootstrap, "check_first_run_models", lambda: None)

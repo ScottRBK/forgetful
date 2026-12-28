@@ -26,6 +26,13 @@ ordinary create/read tool. REST follows the existing identity and ownership
 model; it does not implement MCP tool scopes. Binary members also require
 `FILES_ENABLED`; all bundle operations require `SKILLS_ENABLED`.
 
+While `REST_WRITES_ENABLED=false` (advertised as `"rest_writes": false` on
+`GET /.well-known`), the REST bundle import above is refused with HTTP 403 and
+`{"error": "Writes are disabled on this instance"}` before its handler runs, so no
+skill, resource or membership row is written. Bundle export is a read-only POST and
+stays available, as do the other REST reads. MCP and CLI bundle import are exempt,
+like every other MCP write; see [configuration](configuration.md#write-capability).
+
 For an existing skill with separately linked resources, export accepts an explicit
 `members` list: `[{"path": "references/example.md", "kind": "document",
 "resource_id": 123}]`. Each ID must be owned and linked. The list replaces stored

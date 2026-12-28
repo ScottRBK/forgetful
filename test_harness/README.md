@@ -19,7 +19,9 @@ FastEmbed cache is warm.
 - `uv sync --group harness` (installs the `docker` SDK — agent-shell lives in the
   container image, not on the host)
 - Opencode authenticated on the host (`opencode auth login`); the harness stages a
-  *copy* of `~/.local/share/opencode/auth.json` into the container
+  *copy* of `~/.local/share/opencode/auth.json` into the container. Alternatively,
+  supply `TEST_HARNESS_OPENCODE_API_KEY` through the environment for OpenCode Go.
+  The harness passes it to the model runner through Docker exec.
 
 ## Running
 
@@ -63,7 +65,7 @@ ignores the wrapper's legacy `OPENCODE_PERMISSION` environment value.
    for each `references/**/*.md`, titled `<skill-name>/references/<path>.md`, and link it
    to its skill. This is explicit test setup, not bundle support in `import_skill`.
 3. Start one container for the run — fenced env baked in (`FORGETFUL_SERVER` →
-   `host.docker.internal:<port>`, decoy `SQLITE_PATH` for any `--local` detour), staged
+   the Docker bridge gateway on Linux or `host.docker.internal:<port>` on Docker Desktop, decoy `SQLITE_PATH` for any `--local` detour), staged
    opencode credentials, `runs/<ts>/skills/` mounted rw, the wheel + runner mounted ro —
    then an in-container agent health check (broken agent = infra error, not findings).
 4. Per skill, in order: fresh agent session (one `docker exec` each) in a prepared
@@ -119,3 +121,14 @@ Three independent fences, outermost first:
 - **Tool scoping + breach scan** remain defence-in-depth: agent-shell's tool lists do
   not enforce under auto-approve, so the post-run scan flags any forgetful MCP tool
   use in the transcript.
+
+
+### Session recall
+
+The recall walkthrough seeds a prior ACP session and project through HTTP before
+OpenCode starts. The agent receives the project name and questions about the
+failed test and recorded next step. The host grades its answer, source record IDs
+and the remote CLI’s successful MCP reads against the fixture. The host server
+records those reads outside the agent’s mounts. A mismatch appears in the skill’s
+`meta.json` and makes the run exit 1. Run `uv run python -m test_harness --skills
+forgetful-recall` to exercise this workflow.

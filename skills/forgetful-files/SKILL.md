@@ -46,14 +46,19 @@ used" on its own.
 
 ## Step 2 — Attach it
 
-A file no path leads to is lost the moment this session ends. Two attachment routes exist:
+A file no path leads to is lost the moment this session ends. Attach it where it will be found:
 
 - `project_id` (at create, or later via `update_file`) puts the file in a project's world.
 - `link_skill_to_file` bundles it to a stored procedure as its asset (see
   `forgetful-procedures`).
-
-For knowledge that *discusses* the file, save a memory (`forgetful-remember`) that cites
-the file ID in its content, so recall surfaces the pointer.
+- For knowledge that *discusses* the file, save a memory (`forgetful-remember`) with
+  `create_memory(file_ids=[...])`, so `get_file_memories` surfaces it.
 
 Done when: at least one route reaches the file — its project, a linked procedure, or a
-citing memory.
+linked memory.
+
+## File Plugin (administrator)
+
+When `FILE_WRITE_PLUGIN` is configured, create/update/delete may return `plugin_warnings` or
+fail with `WRITE_PLUGIN_REJECTED` / `WRITE_PLUGIN_UNAVAILABLE` before persistence. After-save
+warnings are advisory; the mutation already succeeded.

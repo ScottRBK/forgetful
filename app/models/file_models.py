@@ -316,3 +316,12 @@ class FileSummary(BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class FileTitleEntry(BaseModel):
+    """Minimal identity of a file, for resolving references without a full read.
+
+    The entry's ``title`` is the file's ``filename``, because files have no title field.
+    """
+    id: int
+    title: str

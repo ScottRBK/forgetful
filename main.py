@@ -32,6 +32,7 @@ from app.routes.api import (
     memories,
     plans,
     projects,
+    sessions,
     skills,
     tasks,
 )
@@ -71,6 +72,9 @@ async def lifespan(app):
     mcp.graph_service = services.graph
     mcp.activity_service = services.activity
     mcp.event_bus = runtime.event_bus
+
+    if services.session:
+        mcp.session_service = services.session
 
     if services.file:
         mcp.file_service = services.file
@@ -138,6 +142,9 @@ documents.register(mcp)
 code_artifacts.register(mcp)
 graph.register(mcp)
 activity.register(mcp)
+
+if settings.SESSIONS_ENABLED:
+    sessions.register(mcp)
 
 if settings.FILES_ENABLED:
     files.register(mcp)
@@ -361,6 +368,7 @@ def _legacy_launcher(argv):
             "  call      Execute any Forgetful tool by name\n"
             "  auth      Authenticate against a remote deployment "
             "(login, status, logout)\n"
+            "  session   Recall agent sessions (list, get, records, turns)\n"
             "  project   Curated project commands (list)\n"
             "  serve     Run the Forgetful MCP server\n"
             "  re-embed  Re-embed all memories with the configured provider\n"

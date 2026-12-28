@@ -25,7 +25,10 @@ from app.routes.mcp import meta_tools
 
 
 class Embeddings:
-    """Deterministic, nonzero vectors; a gate controls external provider latency."""
+    """Deterministic, nonzero vectors; a gate controls external provider latency.
+
+    When the gate pauses a call, the fake records how many pool connections are in use.
+    """
 
     def __init__(self):
         self.entered = asyncio.Event()
@@ -34,10 +37,13 @@ class Embeddings:
         self.fail = False
         self.block_text = None
         self.calls = []
+        self.pool = None
+        self.connections_when_paused = []
 
     async def generate_embedding(self, text):
         self.calls.append(text)
         if self.block and (self.block_text is None or text == self.block_text):
+            self.connections_when_paused.append(self.pool.checkedout())
             self.entered.set()
             await self.release.wait()
         if self.fail:
@@ -58,10 +64,13 @@ class Reranker:
         self.release = asyncio.Event()
         self.block = False
         self.calls = []
+        self.pool = None
+        self.connections_when_paused = []
 
     async def rerank(self, query, documents):
         self.calls.append((query, list(documents)))
         if self.block:
+            self.connections_when_paused.append(self.pool.checkedout())
             self.entered.set()
             await self.release.wait()
         return [(i, 1.0) for i in reversed(range(len(documents)))]
@@ -121,8 +130,14 @@ async def app(request, monkeypatch, tmp_path):
 
         # Configure the real engine, retaining the adapter's extension/session wiring.
         # This is fixture setup, not a mocked database or a new production test seam.
+        engines = []
+
         def one_slot_engine(*args, **kwargs):
-            return create_async_engine(*args, **kwargs, pool_size=1, max_overflow=0, pool_timeout=2)
+            engine = create_async_engine(
+                *args, **kwargs, pool_size=1, max_overflow=0, pool_timeout=2,
+            )
+            engines.append(engine)
+            return engine
 
         module = sqlite_adapter if backend == "SQLite" else postgres_adapter
         monkeypatch.setattr(module, "create_async_engine", one_slot_engine)
@@ -130,6 +145,9 @@ async def app(request, monkeypatch, tmp_path):
         monkeypatch.setattr(bootstrap, "get_embedding_adapter", lambda: embedding)
         monkeypatch.setattr(bootstrap, "get_reranker_adapter", lambda: reranker)
         runtime = await bootstrap.build_runtime()
+        # The fakes report pool use at the moment a provider call is paused.
+        [engine] = engines
+        embedding.pool = reranker.pool = engine.pool
         mcp = FastMCP("provider-session-tests")
         for name, service in vars(runtime.services).items():
             setattr(mcp, f"{name}_service", service)
