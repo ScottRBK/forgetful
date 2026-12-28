@@ -74,7 +74,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_TASK_IDS = 100
-MAX_ID_VALUE = 2**31 - 1  # IDs are 32-bit integers in PostgreSQL
 
 
 class TaskService:
@@ -209,11 +208,7 @@ class TaskService:
         logger.info(
             "getting tasks", extra={"user_id": str(user_id), "count": len(task_ids)},
         )
-        # An ID outside the column's range can't exist; binding it would raise a driver error.
-        tasks = await self.task_repo.get_tasks_by_ids(
-            user_id=user_id,
-            task_ids=[task_id for task_id in task_ids if 0 < task_id <= MAX_ID_VALUE],
-        )
+        tasks = await self.task_repo.get_tasks_by_ids(user_id=user_id, task_ids=task_ids)
         by_id = {task.id: task for task in tasks}
         for task_id in task_ids:
             if task_id not in by_id:
