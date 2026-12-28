@@ -71,6 +71,15 @@ class TaskMultiGetCases:
         assert "Task with id 999999 not found" in str(several.value)
         assert str(several.value) == str(single.value)
 
+    @pytest.mark.parametrize("missing", [
+        [999999, 2**63], [2**31, 999999], [2**63], [0], [-1],
+    ])
+    async def test_out_of_range_id_is_not_found(self, mcp_client, missing):
+        first, _ = await setup_tasks(mcp_client)
+
+        with pytest.raises(ToolError, match=f"Task with id {missing[0]} not found"):
+            await call(mcp_client, "get_task", task_ids=[first["id"], *missing])
+
     async def test_other_users_task_is_not_found(self, mcp_client, multi_get_app):
         first, _ = await setup_tasks(mcp_client)
         other_id = await create_other_users_task(multi_get_app)
