@@ -560,7 +560,7 @@ class PostgresMemoryRepository:
         """
         update_data = updated_memory.model_dump(
             exclude_unset=True,
-            exclude={"project_ids", "code_artifact_ids", "document_ids", "file_ids"},
+            exclude={"project_ids", "code_artifact_ids", "document_ids", "file_ids", "skill_ids"},
         )
 
         update_data["updated_at"] = datetime.now(UTC)
@@ -611,6 +611,12 @@ class PostgresMemoryRepository:
                     if updated_memory.file_ids:
                         await self._link_files(session, memory_orm, updated_memory.file_ids, user_id)
 
+                if updated_memory.skill_ids is not None:
+                    await session.refresh(memory_orm, attribute_names=["id", "skills"])
+                    memory_orm.skills.clear()
+                    if updated_memory.skill_ids:
+                        await self._link_skills(session, memory_orm, updated_memory.skill_ids, user_id)
+
                 # Re-query with selectinload to ensure all relationships are properly loaded
                 # This is the recommended async pattern per SQLAlchemy docs
                 stmt = (
@@ -621,6 +627,7 @@ class PostgresMemoryRepository:
                         selectinload(MemoryTable.code_artifacts),
                         selectinload(MemoryTable.documents),
                         selectinload(MemoryTable.files),
+                        selectinload(MemoryTable.skills),
                         selectinload(MemoryTable.linked_memories),
                         selectinload(MemoryTable.linking_memories),
                     )
@@ -670,6 +677,7 @@ class PostgresMemoryRepository:
                 selectinload(MemoryTable.code_artifacts),
                 selectinload(MemoryTable.documents),
                 selectinload(MemoryTable.files),
+                selectinload(MemoryTable.skills),
             )
         )
 
@@ -1406,7 +1414,7 @@ class PostgresMemoryRepository:
         found_ids = {s.id for s in skills}
         missing_ids = set(skill_ids) - found_ids
         if missing_ids:
-            raise NotFoundError(f"Skills not found: {missing_ids}")
+            raise ValueError(f"skill_ids: Skills not found: {sorted(missing_ids)}")
 
         await session.run_sync(lambda sync_session: memory.skills.extend(skills))
 
