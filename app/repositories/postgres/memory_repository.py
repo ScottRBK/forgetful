@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased, selectinload
 from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -29,7 +30,11 @@ from app.repositories.postgres.postgres_tables import (
     MemoryTable,
     ProjectsTable,
     SkillsTable,
+    memory_code_artifact_association,
+    memory_document_association,
+    memory_file_association,
     memory_project_association,
+    memory_skill_association,
 )
 from app.utils.embedding_helpers import (
     build_contextual_query,
@@ -80,6 +85,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         return [memory for memory, _ in await self.search_scored(
             user_id=user_id,
@@ -89,6 +96,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def search_scored(
@@ -100,6 +109,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         if settings.HYBRID_SEARCH_ENABLED:
             return await self._hybrid_search_scored(
@@ -110,6 +121,8 @@ class PostgresMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
 
         if settings.RERANKING_ENABLED:
@@ -124,6 +137,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         if not dense_candidates or not settings.RERANKING_ENABLED or len(dense_candidates) <= k:
@@ -165,6 +180,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         query_text = query.strip()
         embeddings = await self._generate_embeddings(query_text)
@@ -179,6 +196,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         keyword_candidates: list[tuple[Memory, int]] = []
@@ -190,6 +209,8 @@ class PostgresMemoryRepository:
                 importance_threshold=importance_threshold,
                 project_ids=project_ids,
                 exclude_ids=exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
         except SQLAlchemyError as exc:
             logger.warning("keyword leg failed, falling back to dense only", exc_info=exc)
@@ -218,6 +239,8 @@ class PostgresMemoryRepository:
             user_id=user_id,
             embeddings=embeddings,
             ids=pool_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         pool_memories = [memory_by_id[mid] for mid in pool_ids if mid in memory_by_id]
@@ -264,8 +287,14 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> str:
         sql_parts: list[str] = []
+        if obsolete_only:
+            sql_parts.append(" AND m.is_obsolete IS TRUE")
+        elif not include_obsolete:
+            sql_parts.append(" AND m.is_obsolete IS FALSE")
         if importance_threshold:
             sql_parts.append(" AND m.importance >= :importance_threshold")
             params["importance_threshold"] = importance_threshold
@@ -299,6 +328,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, int]]:
         kq = build_keyword_query(query)
         if kq.is_empty:
@@ -319,6 +350,8 @@ class PostgresMemoryRepository:
                 importance_threshold,
                 project_ids,
                 exclude_ids,
+                include_obsolete=include_obsolete,
+                obsolete_only=obsolete_only,
             )
             sql_parts = [
                 """
@@ -327,7 +360,6 @@ class PostgresMemoryRepository:
                 FROM memories m, q
                 WHERE m.search_tsv @@ q.q
                   AND m.user_id = :user_id
-                  AND m.is_obsolete IS FALSE
                 """,
                 filter_sql,
                 """
@@ -361,6 +393,8 @@ class PostgresMemoryRepository:
         user_id: UUID,
         embeddings: list[float],
         ids: list[int],
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> dict[int, float]:
         if not ids:
             return {}
@@ -370,7 +404,13 @@ class PostgresMemoryRepository:
             select(MemoryTable.id, distance_expr.label("distance"))
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
                 MemoryTable.id.in_(ids),
             )
         )
@@ -386,6 +426,8 @@ class PostgresMemoryRepository:
         importance_threshold: int | None,
         project_ids: list[int] | None,
         exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         distance_expr = MemoryTable.embedding.cosine_distance(embeddings)
 
@@ -394,7 +436,13 @@ class PostgresMemoryRepository:
             .options(*self._memory_search_selectinloads())
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
             )
         )
 
@@ -426,6 +474,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[Memory]:
         return [memory for memory, _ in await self.semantic_search_scored(
             user_id=user_id,
@@ -434,6 +484,8 @@ class PostgresMemoryRepository:
             importance_threshold=importance_threshold,
             project_ids=project_ids,
             exclude_ids=exclude_ids,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )]
 
     async def semantic_search_scored(
@@ -444,6 +496,8 @@ class PostgresMemoryRepository:
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[Memory, float]]:
         query_text = query.strip()
         embeddings = await self._generate_embeddings(query_text)
@@ -461,7 +515,13 @@ class PostgresMemoryRepository:
             )
             .where(
                 MemoryTable.user_id == user_id,
-                MemoryTable.is_obsolete.is_(False),
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
             )
         )
 
@@ -858,6 +918,8 @@ class PostgresMemoryRepository:
             memory_id: int,
             project_ids: list[int] | None,
             max_links: int = 5,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[Memory]:
         """Get memories linked to a specific memory (1-hop neighbors)
 
@@ -887,7 +949,17 @@ class PostgresMemoryRepository:
                 selectinload(MemoryTable.documents),
                 selectinload(MemoryTable.files),
             )
-            .where(MemoryTable.user_id==user_id, MemoryTable.id!=memory_id, MemoryTable.is_obsolete.is_(False))
+            .where(
+                MemoryTable.user_id==user_id,
+                MemoryTable.id!=memory_id,
+                *(
+                    [MemoryTable.is_obsolete.is_(True)]
+                    if obsolete_only
+                    else []
+                    if include_obsolete
+                    else [MemoryTable.is_obsolete.is_(False)]
+                ),
+            )
         )
 
         if project_ids:
@@ -1077,6 +1149,8 @@ class PostgresMemoryRepository:
         user_id: UUID,
         memory_ids: list[int],
         project_ids: list[int] | None = None,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Get memory-to-memory links touching any of ``memory_ids`` (graph overview).
 
@@ -1105,8 +1179,12 @@ class PostgresMemoryRepository:
             source.user_id == user_id,
             target.user_id == user_id,
         ]
-        conditions.append(source.is_obsolete.is_(False))
-        conditions.append(target.is_obsolete.is_(False))
+        if obsolete_only:
+            conditions.append(source.is_obsolete.is_(True))
+            conditions.append(target.is_obsolete.is_(True))
+        elif not include_obsolete:
+            conditions.append(source.is_obsolete.is_(False))
+            conditions.append(target.is_obsolete.is_(False))
         if project_ids:
             for endpoint in (source, target):
                 conditions.append(
@@ -1145,6 +1223,7 @@ class PostgresMemoryRepository:
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -1182,7 +1261,9 @@ class PostgresMemoryRepository:
         conditions = [MemoryTable.user_id == user_id]
 
         # Conditional obsolete filter
-        if not include_obsolete:
+        if obsolete_only:
+            conditions.append(MemoryTable.is_obsolete.is_(True))
+        elif not include_obsolete:
             conditions.append(MemoryTable.is_obsolete.is_(False))
 
         if importance_min is not None:
@@ -1665,6 +1746,8 @@ class PostgresMemoryRepository:
         include_plans: bool = False,
         include_tasks: bool = False,
         max_nodes: int = 50,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Traverse graph using recursive CTE from center node.
 
@@ -2191,6 +2274,15 @@ class PostgresMemoryRepository:
                   AND pl.user_id = :user_id
             """)
 
+        obsolete_clause = (
+            "AND m.is_obsolete = true" if obsolete_only
+            else "" if include_obsolete else "AND m.is_obsolete = false"
+        )
+        if obsolete_clause != "AND m.is_obsolete = false":
+            edge_queries = [
+                q.replace("AND m.is_obsolete = false", obsolete_clause) for q in edge_queries
+            ]
+
         # If no edges to traverse, just return the center node
         if not edge_queries:
             return [{"node_id": center_id, "node_type": center_type, "depth": 0}], False
@@ -2270,6 +2362,98 @@ class PostgresMemoryRepository:
             })
 
             return nodes, truncated
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection.
+
+        Selects only id, title, importance and the obsolete fields
+        (never content or the embedding vector) in one paged query
+        with the same user, obsolete and project predicates and
+        ordering as ``list_memories``, then relation ids in bulk per
+        association table. ``limit=None`` returns every matching
+        memory.
+        """
+        from sqlalchemy import func
+
+        conditions = [MemoryTable.user_id == user_id]
+        if obsolete_only:
+            conditions.append(MemoryTable.is_obsolete.is_(True))
+        elif not include_obsolete:
+            conditions.append(MemoryTable.is_obsolete.is_(False))
+        if project_ids:
+            conditions.append(
+                select(memory_project_association.c.memory_id).where(
+                    memory_project_association.c.memory_id == MemoryTable.id,
+                    memory_project_association.c.project_id.in_(project_ids),
+                ).exists(),
+            )
+        sort_column_map = {
+            "created_at": MemoryTable.created_at,
+            "updated_at": MemoryTable.updated_at,
+            "importance": MemoryTable.importance,
+        }
+        sort_column = sort_column_map.get(sort_by, MemoryTable.created_at)
+        order = sort_column.desc() if sort_order == "desc" else sort_column.asc()
+        id_tiebreak = MemoryTable.id.desc() if sort_order == "desc" else MemoryTable.id.asc()
+        if sort_by == "importance":
+            ordering = [order, MemoryTable.created_at.desc(), MemoryTable.id.desc()]
+        else:
+            ordering = [order, id_tiebreak]
+        stmt = (
+            select(
+                MemoryTable.id, MemoryTable.title, MemoryTable.importance,
+                MemoryTable.is_obsolete, MemoryTable.obsolete_reason,
+                MemoryTable.obsoleted_at, MemoryTable.superseded_by,
+                MemoryTable.updated_at,
+            )
+            .where(*conditions)
+            .order_by(*ordering)
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(MemoryTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+            entries = [
+                GraphProjectionEntry(
+                    id=row[0], label=row[1], importance=row[2],
+                    is_obsolete=row[3], obsolete_reason=row[4],
+                    obsoleted_at=row[5], superseded_by=row[6],
+                    updated_at=row[7],
+                )
+                for row in rows
+            ]
+            if entries:
+                ids = [entry.id for entry in entries]
+                by_id = {entry.id: entry for entry in entries}
+                for assoc, attr in (
+                    (memory_project_association, "project_ids"),
+                    (memory_document_association, "document_ids"),
+                    (memory_code_artifact_association, "code_artifact_ids"),
+                    (memory_file_association, "file_ids"),
+                    (memory_skill_association, "skill_ids"),
+                ):
+                    target = [c for c in assoc.c if c.name != "memory_id"][0]
+                    rel_rows = (await session.execute(
+                        select(assoc.c.memory_id, target)
+                        .where(assoc.c.memory_id.in_(ids))
+                        .order_by(assoc.c.memory_id, target),
+                    )).all()
+                    for memory_id, target_id in rel_rows:
+                        getattr(by_id[memory_id], attr).append(target_id)
+        return entries, total or 0
 
     async def list_titles_by_ids(
             self,

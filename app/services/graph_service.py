@@ -133,6 +133,8 @@ class GraphService:
         depth: int = 2,
         node_types: list[str] | None = None,
         max_nodes: int = 200,
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
     ) -> SubgraphResponse:
         """Get subgraph centered on a node using recursive CTE traversal.
 
@@ -206,6 +208,8 @@ class GraphService:
             include_plans=include_plans,
             include_tasks=include_tasks,
             max_nodes=max_nodes,
+            include_obsolete=include_obsolete,
+            obsolete_only=obsolete_only,
         )
 
         # Separate node IDs by type

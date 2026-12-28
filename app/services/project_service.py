@@ -10,6 +10,7 @@ from app.models.activity_models import (
     ActorType,
     EntityType,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.project_models import (
     Project,
     ProjectCreate,
@@ -101,6 +102,7 @@ class ProjectService:
         status: ProjectStatus | None = None,
         repo_name: str | None = None,
         name: str | None = None,
+        internal: bool = False,
     ) -> list[ProjectSummary]:
         """List projects with optional filtering
 
@@ -142,11 +144,12 @@ class ProjectService:
                 user_id=user_id,
                 entity_type=EntityType.PROJECT,
                 entity_id=0,  # Query spans multiple projects
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [p.id for p in projects],
-                    "total_count": len(projects),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(projects), "total_count": len(projects)}
+                    if internal
+                    else {"result_ids": [p.id for p in projects], "total_count": len(projects)}
+                ),
                 metadata={
                     "status": status.value if status else None,
                     "repo_name": repo_name,
@@ -165,6 +168,7 @@ class ProjectService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[ProjectSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.project_repo.list_projects_page(
@@ -180,11 +184,12 @@ class ProjectService:
                 user_id=user_id,
                 entity_type=EntityType.PROJECT,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "status": status.value if status else None,
                     "repo_name": repo_name,
@@ -194,6 +199,18 @@ class ProjectService:
                 },
             )
         return items, total
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow project rows for the compact graph projection."""
+        return await self.project_repo.list_graph_entries(
+            user_id=user_id, limit=limit, offset=offset,
+        )
 
     async def get_project(self, user_id: UUID, project_id: int) -> Project:
         """Get single project by ID

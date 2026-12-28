@@ -446,7 +446,22 @@ class MemoryQueryRequest(BaseModel):
     )
     strict_project_filter: bool = Field(
         False,
-        description="Opt out flag to exclude memories from being retrieved from outside of the project",
+        description=(
+            "When True, linked neighbor memories are also filtered by project_ids; "
+            "when False (default), linked memories may come from any project."
+        ),
+    )
+    obsolete: Literal["active", "all", "obsolete"] | None = Field(
+        None,
+        description=(
+            "Obsolete filter: active (default, not obsolete), all, or "
+            "obsolete only. Applies to primary results and linked "
+            "neighbors. Takes precedence over include_obsolete."
+        ),
+    )
+    include_obsolete: bool = Field(
+        False,
+        description="Legacy alias: when True and obsolete is absent, behaves as obsolete=all",
     )
 
     @field_validator("query_context")

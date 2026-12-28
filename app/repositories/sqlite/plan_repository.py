@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config.logging_config import logging
 from app.exceptions import ConflictError, NotFoundError
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     Plan,
     PlanCreate,
@@ -94,6 +95,33 @@ class SqlitePlanRepository:
             result = await session.execute(stmt)
             plans_orm = result.scalars().all()
             return [PlanSummary.model_validate(p) for p in plans_orm]
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow plan rows (id, title, project_id) for compact."""
+        from sqlalchemy import func
+
+        conditions = [PlansTable.user_id == str(user_id)]
+        if project_id is not None:
+            conditions.append(PlansTable.project_id == project_id)
+        stmt = (
+            select(PlansTable.id, PlansTable.title, PlansTable.project_id)
+            .where(*conditions)
+            .order_by(PlansTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(PlansTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows], total or 0
 
     async def list_plans_page(
         self,

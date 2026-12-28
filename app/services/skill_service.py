@@ -14,6 +14,7 @@ from app.config.logging_config import logging
 from app.config.settings import settings
 from app.exceptions import BundleReadDeniedError, NotFoundError
 from app.models.activity_models import ActionType, ActivityEvent, ActorType, EntityType
+from app.models.graph_models import GraphProjectionEntry
 from app.models.skill_bundle_models import (
     PreparedBundleResource,
     SkillBundle,
@@ -254,6 +255,7 @@ class SkillService:
         project_id: int | None = None,
         tags: list[str] | None = None,
         importance_threshold: int | None = None,
+        internal: bool = False,
     ) -> list[SkillSummary]:
         """List skills with optional filtering
 
@@ -297,11 +299,12 @@ class SkillService:
                 user_id=user_id,
                 entity_type=EntityType.SKILL,
                 entity_id=0,  # Query spans multiple skills
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [s.id for s in skills],
-                    "total_count": len(skills),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(skills), "total_count": len(skills)}
+                    if internal
+                    else {"result_ids": [s.id for s in skills], "total_count": len(skills)}
+                ),
                 metadata={
                     "project_id": project_id,
                     "tags": tags,
@@ -310,6 +313,19 @@ class SkillService:
             )
 
         return skills
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow skill rows for the compact graph projection."""
+        return await self.skill_repo.list_graph_entries(
+            user_id=user_id, project_id=project_id, limit=limit, offset=offset,
+        )
 
     async def list_skills_page(
         self,
@@ -320,6 +336,7 @@ class SkillService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[SkillSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.skill_repo.list_skills_page(
@@ -335,11 +352,12 @@ class SkillService:
                 user_id=user_id,
                 entity_type=EntityType.SKILL,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "project_id": project_id,
                     "tags": tags,

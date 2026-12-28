@@ -20,6 +20,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.write_plugin_models import (
     FileDeletedRequest,
     FileDeleteResult,
@@ -264,6 +265,7 @@ class FileService:
         project_id: int | None = None,
         mime_type: str | None = None,
         tags: list[str] | None = None,
+        internal: bool = False,
     ) -> list[FileSummary]:
         """List files with optional filtering
 
@@ -306,11 +308,12 @@ class FileService:
                 user_id=user_id,
                 entity_type=EntityType.FILE,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [f.id for f in files],
-                    "total_count": len(files),
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(files), "total_count": len(files)}
+                    if internal
+                    else {"result_ids": [f.id for f in files], "total_count": len(files)}
+                ),
                 metadata={
                     "project_id": project_id,
                     "mime_type": mime_type,
@@ -329,6 +332,7 @@ class FileService:
         *,
         limit: int,
         offset: int,
+        internal: bool = False,
     ) -> tuple[list[FileSummary], int]:
         """Return one bounded page and its full filtered total for REST callers."""
         items, total = await self.file_repo.list_files_page(
@@ -344,11 +348,12 @@ class FileService:
                 user_id=user_id,
                 entity_type=EntityType.FILE,
                 entity_id=0,
-                action=ActionType.QUERIED,
-                snapshot={
-                    "result_ids": [item.id for item in items],
-                    "total_count": total,
-                },
+                action=ActionType.INTERNAL if internal else ActionType.QUERIED,
+                snapshot=(
+                    {"count": len(items), "total_count": total}
+                    if internal
+                    else {"result_ids": [item.id for item in items], "total_count": total}
+                ),
                 metadata={
                     "project_id": project_id,
                     "mime_type": mime_type,
@@ -372,6 +377,19 @@ class FileService:
         return await self.file_repo.list_titles_by_ids(
             user_id=user_id,
             file_ids=file_ids,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow file rows for the compact graph projection."""
+        return await self.file_repo.list_graph_entries(
+            user_id=user_id, project_id=project_id, limit=limit, offset=offset,
         )
 
     async def update_file(

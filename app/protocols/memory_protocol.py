@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
+from app.models.graph_models import GraphProjectionEntry
 from app.models.memory_models import (
     Memory,
     MemoryCreate,
@@ -36,6 +37,8 @@ class MemoryRepository(Protocol):
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[Memory]:
         ...
 
@@ -48,6 +51,8 @@ class MemoryRepository(Protocol):
             importance_threshold: int | None,
             project_ids: list[int] | None,
             exclude_ids: list[int] | None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[tuple[Memory, MemoryScore]]:
         ...
 
@@ -99,6 +104,8 @@ class MemoryRepository(Protocol):
             memory_id: int,
             project_ids: list[int] | None,
             max_links: int = 5,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[Memory]:
         ...
     async def get_memory_links_incident_to(
@@ -106,6 +113,8 @@ class MemoryRepository(Protocol):
             user_id: UUID,
             memory_ids: list[int],
             project_ids: list[int] | None = None,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> list[tuple[int, int]]:
         """Links with at least one endpoint in ``memory_ids``, both ends in range."""
         ...
@@ -141,6 +150,7 @@ class MemoryRepository(Protocol):
             offset: int = 0,
             project_ids: list[int] | None = None,
             include_obsolete: bool = False,
+            obsolete_only: bool = False,
             sort_by: str = "created_at",
             sort_order: str = "desc",
             tags: list[str] | None = None,
@@ -172,6 +182,27 @@ class MemoryRepository(Protocol):
         Returns:
             Tuple of (memories, total_count) where total_count is
             the count BEFORE limit/offset applied (for pagination)
+        """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        project_ids: list[int] | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        include_obsolete: bool = False,
+        obsolete_only: bool = False,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow memory rows for the compact graph projection.
+
+        Selects only id, title and importance plus relation id lists,
+        with the same user, obsolete and project predicates and the
+        same ordering as ``list_memories``. ``limit=None`` returns
+        every matching memory. Returns (entries, total_count).
         """
         ...
 
@@ -217,6 +248,8 @@ class MemoryRepository(Protocol):
             include_documents: bool,
             include_code_artifacts: bool,
             max_nodes: int,
+            include_obsolete: bool = False,
+            obsolete_only: bool = False,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Traverse graph using recursive CTE from center node.
 

@@ -925,3 +925,97 @@ async def test_restore_appends_updated_event_and_keeps_the_deletion(
     updated = next(event for event in events if event["action"] == "updated")
     assert updated["snapshot"]["is_obsolete"] is False
     assert updated["snapshot"]["obsolete_reason"] is None
+
+
+@pytest.mark.e2e
+class TestActivityGraphPatch:
+    """Created/updated events carry compact triples a client can apply
+    without a refetch; graph-internal lists use the internal action."""
+
+    async def test_created_event_patch_applies_without_refetch(
+        self, http_client, wait_for_events,
+    ):
+        project = await http_client.post("/api/v1/projects", json={
+            "name": "Patch Project", "description": "d", "project_type": "development",
+        })
+        project_id = project.json()["id"]
+        other = await http_client.post("/api/v1/memories", json={
+            "title": "Patch Target", "content": "target content",
+            "context": "patch test", "keywords": ["patch"], "tags": ["t"],
+            "importance": 5,
+        })
+        other_id = other.json()["id"]
+        created = await http_client.post("/api/v1/memories", json={
+            "title": "Patchable Memory",
+            "content": "patchable content " * 40,
+            "context": "patch test", "keywords": ["patch"], "tags": ["t"],
+            "importance": 8, "project_ids": [project_id],
+        })
+        assert created.status_code == 201, created.text
+        memory_id = created.json()["id"]
+        await http_client.post(
+            f"/api/v1/memories/{memory_id}/links", json={"related_ids": [other_id]},
+        )
+        await wait_for_events()
+
+        response = await http_client.get(
+            f"/api/v1/activity?entity_type=memory&entity_id={memory_id}&action=created",
+        )
+        event = response.json()["events"][0]
+        patch = event["metadata"]["graph_patch"]
+        # Backwards compatibility: the full snapshot is still there.
+        assert event["snapshot"]["title"] == "Patchable Memory"
+        assert event["snapshot"]["content"]
+        # The patch is the compact triple set, well under the snapshot.
+        assert len(json.dumps(patch)) < len(json.dumps(event["snapshot"]))
+
+        nodes: dict[str, dict] = {}
+        edges: dict[str, dict] = {}
+        if patch.get("node"):
+            nodes[patch["node"]["id"]] = patch["node"]
+        for edge in patch.get("edges", []):
+            edges[edge["id"]] = edge
+        graph = await http_client.get(
+            "/api/v1/graph?projection=compact&node_types=memory,project",
+        )
+        refetched = {n["id"]: n for n in graph.json()["nodes"]}
+        assert nodes[f"memory_{memory_id}"] == refetched[f"memory_{memory_id}"]
+        refetched_edges = {e["id"]: e for e in graph.json()["edges"]}
+        for edge_id, edge in edges.items():
+            assert refetched_edges[edge_id] == edge
+
+    async def test_graph_lists_emit_internal_not_queried(
+        self, http_client, wait_for_events,
+    ):
+        await http_client.post("/api/v1/memories", json={
+            "title": "Internal Probe Memory", "content": "probe content",
+            "context": "internal test", "keywords": ["internal"], "tags": ["t"],
+            "importance": 5,
+        })
+        await wait_for_events()
+        before = await http_client.get("/api/v1/activity?action=internal&limit=100")
+        before_count = before.json()["total"]
+
+        graph = await http_client.get("/api/v1/graph?limit=10")
+        assert graph.status_code == 200, graph.text
+        await wait_for_events()
+
+        internal = await http_client.get("/api/v1/activity?action=internal&limit=100")
+        events = internal.json()["events"]
+        assert internal.json()["total"] > before_count
+        graph_internal = [
+            e for e in events if (e.get("metadata") or {}).get("limit") is not None
+            or "count" in (e.get("snapshot") or {})
+        ]
+        assert graph_internal
+        for event in graph_internal:
+            assert "result_ids" not in event["snapshot"]
+            assert "count" in event["snapshot"]
+
+        # A genuine user search still records a queried event with ids.
+        await http_client.post("/api/v1/memories/search", json={
+            "query": "internal probe", "k": 3, "include_links": 0,
+        })
+        await wait_for_events()
+        queried = await http_client.get("/api/v1/activity?action=queried&limit=100")
+        assert any("result_ids" in (e.get("snapshot") or {}) for e in queried.json()["events"])

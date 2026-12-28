@@ -406,6 +406,22 @@ def register_memory_tools_metadata(
                     "example": False,
                 },
                 {
+                    "name": "obsolete",
+                    "type": 'Literal["active", "all", "obsolete"]',
+                    "description": "Obsolete filter for primary and linked memories: active (default), all, or obsolete only. Takes precedence over include_obsolete.",
+                    "required": False,
+                    "default": None,
+                    "example": "all",
+                },
+                {
+                    "name": "include_obsolete",
+                    "type": "bool",
+                    "description": "Legacy alias: when True and obsolete is absent, behaves as obsolete=all",
+                    "required": False,
+                    "default": False,
+                    "example": True,
+                },
+                {
                     "name": "response_format",
                     "type": 'Literal["full", "compact"]',
                     "description": "Response projection: full (default) returns full Memory objects; compact returns a smaller token-economy shape",
