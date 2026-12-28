@@ -17,7 +17,7 @@ from app.config.settings import Settings, settings
 from app.routes.api import capabilities
 
 ROOT = Path(__file__).resolve().parents[2]
-FLAGS = ("PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "SESSIONS_ENABLED", "ACTIVITY_ENABLED", "REST_WRITES_ENABLED")
+FLAGS = ("PLANNING_ENABLED", "SKILLS_ENABLED", "FILES_ENABLED", "SESSIONS_ENABLED", "UI_ENABLED", "ACTIVITY_ENABLED", "REST_WRITES_ENABLED")
 CORE_LIMITS = {"memory", "entity", "entity_relationship", "document", "code_artifact", "project"}
 BOUND_KEYS = {"max_length", "max_items", "max_decoded_bytes"}
 
@@ -60,6 +60,7 @@ async def test_capabilities_available_with_all_features_disabled(monkeypatch, pr
         "skills": False,
         "files": False,
         "sessions": False,
+        "ui": False,
         "activity_stream": False,
         "rest_writes": False,
     }
@@ -70,27 +71,31 @@ async def test_capabilities_available_with_all_features_disabled(monkeypatch, pr
     "flag, expected, feature_limits",
     [
         ("PLANNING_ENABLED", {
-            "planning": True, "skills": False, "files": False, "sessions": False,
+            "planning": True, "skills": False, "files": False, "sessions": False, "ui": False,
             "activity_stream": False, "rest_writes": False,
         }, {"plan", "task", "criterion"}),
         ("SKILLS_ENABLED", {
-            "planning": False, "skills": True, "files": False, "sessions": False,
+            "planning": False, "skills": True, "files": False, "sessions": False, "ui": False,
             "activity_stream": False, "rest_writes": False,
         }, {"skill", "skill_bundle"}),
         ("FILES_ENABLED", {
-            "planning": False, "skills": False, "files": True, "sessions": False,
+            "planning": False, "skills": False, "files": True, "sessions": False, "ui": False,
             "activity_stream": False, "rest_writes": False,
         }, {"file"}),
         ("SESSIONS_ENABLED", {
-            "planning": False, "skills": False, "files": False, "sessions": True,
+            "planning": False, "skills": False, "files": False, "sessions": True, "ui": False,
             "activity_stream": False, "rest_writes": False,
         }, {"session", "session_append"}),
+        ("UI_ENABLED", {
+            "planning": False, "skills": False, "files": False, "sessions": False, "ui": False,
+            "activity_stream": False, "rest_writes": False,
+        }, set()),
         ("ACTIVITY_ENABLED", {
-            "planning": False, "skills": False, "files": False, "sessions": False,
+            "planning": False, "skills": False, "files": False, "sessions": False, "ui": False,
             "activity_stream": True, "rest_writes": False,
         }, set()),
         ("REST_WRITES_ENABLED", {
-            "planning": False, "skills": False, "files": False, "sessions": False,
+            "planning": False, "skills": False, "files": False, "sessions": False, "ui": False,
             "activity_stream": False, "rest_writes": True,
         }, set()),
     ],
@@ -100,6 +105,9 @@ async def test_capabilities_map_settings_directly(
 ):
     # Arrange
     monkeypatch.setattr(settings, flag, True)
+    if flag == "UI_ENABLED":
+        # No bundle at this path: the flag alone must not advertise the UI.
+        monkeypatch.setattr(settings, "UI_DIST_DIR", "/nonexistent/ui-bundle")
     async with AsyncClient(
         transport=ASGITransport(app=capability_server.http_app()), base_url="http://test",
     ) as client:
@@ -122,9 +130,34 @@ def test_only_rest_writes_is_on_by_default():
         "SKILLS_ENABLED": False,
         "FILES_ENABLED": False,
         "SESSIONS_ENABLED": False,
+        "UI_ENABLED": False,
         "ACTIVITY_ENABLED": False,
         "REST_WRITES_ENABLED": True,
     }
+
+
+@pytest.mark.parametrize(
+    "enabled, with_bundle",
+    [(True, True), (True, False), (False, True)],
+    ids=["enabled-with-bundle", "enabled-without-bundle", "disabled-with-bundle"],
+)
+async def test_capabilities_ui_reflects_what_the_mount_will_do(
+    capability_server, monkeypatch, tmp_path, enabled, with_bundle,
+):
+    """The advertised ``ui`` value mirrors the mount: flag on AND bundle present."""
+    bundle = tmp_path / "ui"
+    if with_bundle:
+        bundle.mkdir()
+        (bundle / "index.html").write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(settings, "UI_ENABLED", enabled)
+    monkeypatch.setattr(settings, "UI_DIST_DIR", str(bundle))
+    async with AsyncClient(
+        transport=ASGITransport(app=capability_server.http_app()), base_url="http://test",
+    ) as client:
+        response = await client.get("/.well-known")
+
+    assert response.status_code == 200
+    assert response.json()["capabilities"]["ui"] is (enabled and with_bundle)
 
 
 async def test_capabilities_read_settings_on_each_request(capability_server, monkeypatch):
