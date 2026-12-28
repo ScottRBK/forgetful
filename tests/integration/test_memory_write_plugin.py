@@ -8,6 +8,7 @@ from app.config.settings import settings
 from app.events import EventBus
 from app.models.memory_models import MemoryCreate
 from app.models.user_models import UserCreate
+from app.protocols.embedding_protocol import EmbeddingsAdapter
 from app.protocols.write_plugin_protocol import MemoryPlugin
 from app.repositories.sqlite.memory_repository import SqliteMemoryRepository
 from app.repositories.sqlite.sqlite_adapter import SqliteDatabaseAdapter
@@ -20,7 +21,7 @@ def checks(handler):
     return MemoryPlugin(before_save={"create": handler, "update": handler})
 
 
-class RecordingEmbeddings:
+class RecordingEmbeddings(EmbeddingsAdapter):
     def __init__(self):
         self.requests = []
 

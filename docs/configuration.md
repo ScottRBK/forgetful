@@ -1449,6 +1449,14 @@ ACTIVITY_TRACK_READS=false
 - **Note**: Only used when `EMBEDDING_PROVIDER=FastEmbed`. Empty keeps FastEmbed's default provider selection. Same runtime requirements as [`RERANKING_ONNX_PROVIDERS`](#reranking_onnx_providers)
 - **Example**: `EMBEDDING_ONNX_PROVIDERS=DmlExecutionProvider,CPUExecutionProvider`
 
+### `EMBEDDING_QUERY_INSTRUCTION`
+- **Default**: (empty string)
+- **Description**: Template applied to search queries before they are embedded. Empty leaves the query unchanged, which is correct for the checkpoints most deployments use.
+- **Format**: A non-empty template must contain the literal `{query}` placeholder. It is replaced by literal substitution, so a query containing braces is sent as written. A template without `{query}` is rejected at startup rather than sent with the query dropped.
+- **Scope**: This is text composition performed by Forgetful, not a provider feature; the embedding provider receives the composed string as an ordinary input. It is configured per embedding checkpoint, because checkpoints differ in whether they were trained with an instruction prefix.
+- **Query side only**: Only the embedding query path is composed. Stored documents are embedded raw, so enabling or changing this setting needs no re-embedding. The reranker also receives the raw query and must not be given the composed text.
+- **Example**: a Qwen3 embedding checkpoint expects `Instruct: <task>` and `Query: <query>` on separate lines. In Bash: `EMBEDDING_QUERY_INSTRUCTION=$'Instruct: Retrieve relevant memories\nQuery: {query}'`
+
 ### `DENSE_SEARCH_CANDIDATES`
 - **Default**: `50`
 - **Description**: Number of candidates to retrieve from dense (embedding) search before re-ranking

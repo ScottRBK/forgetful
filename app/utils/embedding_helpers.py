@@ -2,9 +2,49 @@
 
 import logging
 
+from app.config.settings import settings
 from app.models.memory_models import Memory, MemoryCreate
 
 logger = logging.getLogger(__name__)
+
+QUERY_PLACEHOLDER = "{query}"
+
+
+def build_query_embedding_text(query: str) -> str:
+    """Compose the text sent to the embedder for a search query.
+
+    An empty ``EMBEDDING_QUERY_INSTRUCTION`` returns the query unchanged, which
+    preserves the behaviour of checkpoints that were not trained with an
+    instruction prefix. A non-empty template must contain ``{query}``; the
+    placeholder is replaced literally so braces in the query cannot raise or
+    inject through ``str.format``.
+    """
+    template = settings.EMBEDDING_QUERY_INSTRUCTION
+    if not template:
+        return query
+
+    if QUERY_PLACEHOLDER not in template:
+        raise ValueError(
+            "EMBEDDING_QUERY_INSTRUCTION must contain the {query} placeholder",
+        )
+
+    return template.replace(QUERY_PLACEHOLDER, query)
+
+
+async def generate_query_embedding(adapter, text: str) -> list[float]:
+    """Embed a search query through an adapter that may only expose ``generate_embedding``.
+
+    Configuration owns the composition: when the adapter provides its own
+    ``generate_query_embedding`` it is used as-is, otherwise the configured
+    instruction is applied here and the composed text goes to
+    ``generate_embedding``. Keeping the decision in this call path means an adapter
+    satisfying the Protocol structurally still enforces
+    ``EMBEDDING_QUERY_INSTRUCTION``, and the Protocol module stays contract-only.
+    """
+    own = getattr(adapter, "generate_query_embedding", None)
+    if own is not None:
+        return await own(text=text)
+    return await adapter.generate_embedding(text=build_query_embedding_text(text))
 
 
 def build_embedding_text(memory_data: MemoryCreate) -> str:

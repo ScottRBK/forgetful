@@ -36,6 +36,7 @@ from app.utils.embedding_helpers import (
     build_contextual_query,
     build_embedding_text,
     build_memory_text,
+    generate_query_embedding,
 )
 from app.utils.keyword_query import (
     build_keyword_query,
@@ -147,6 +148,7 @@ class SqliteMemoryRepository:
             memory_text = build_memory_text(memory)
             documents.append(memory_text)
 
+        # The query instruction is embedding-only; rerankers receive the raw query.
         if query_context:
             rerank_query = build_contextual_query(query=query, context=query_context)
         else:
@@ -177,7 +179,7 @@ class SqliteMemoryRepository:
         exclude_ids: list[int] | None,
     ) -> list[tuple[Memory, MemoryScore]]:
         query_text = query.strip()
-        embeddings = await self._generate_embeddings(query_text)
+        embeddings = await self._generate_query_embeddings(query_text)
         embedding_bytes = sqlite_vec.serialize_float32(embeddings)
 
         dense_k = max(k, settings.DENSE_SEARCH_CANDIDATES)
@@ -248,6 +250,7 @@ class SqliteMemoryRepository:
             ]
 
         documents = [build_memory_text(memory) for memory in pool_memories]
+        # The query instruction is embedding-only; rerankers receive the raw query.
         if query_context:
             rerank_query = build_contextual_query(query=query, context=query_context)
         else:
@@ -479,7 +482,7 @@ class SqliteMemoryRepository:
     ) -> list[tuple[Memory, float]]:
         """Perform semantic search using vector similarity with sqlite-vec."""
         query_text = query.strip()
-        embeddings = await self._generate_embeddings(query_text)
+        embeddings = await self._generate_query_embeddings(query_text)
 
         # Serialize embeddings for sqlite-vec
         embedding_bytes = sqlite_vec.serialize_float32(embeddings)
@@ -1761,6 +1764,9 @@ class SqliteMemoryRepository:
 
     async def _generate_embeddings(self, text: str) -> list[float]:
         return await self.embedding_adapter.generate_embedding(text=text)
+
+    async def _generate_query_embeddings(self, text: str) -> list[float]:
+        return await generate_query_embedding(self.embedding_adapter, text=text)
 
     async def get_subgraph_nodes(
         self,

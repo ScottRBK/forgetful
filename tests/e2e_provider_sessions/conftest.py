@@ -18,13 +18,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app import bootstrap
 from app.config.settings import settings
+from app.protocols.embedding_protocol import EmbeddingsAdapter
 from app.repositories.postgres import postgres_adapter
 from app.repositories.sqlite import sqlite_adapter
 from app.routes.api import memories, projects, skills
 from app.routes.mcp import meta_tools
 
 
-class Embeddings:
+class Embeddings(EmbeddingsAdapter):
     """Deterministic, nonzero vectors; a gate controls external provider latency.
 
     When the gate pauses a call, the fake records how many pool connections are in use.
