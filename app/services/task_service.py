@@ -73,6 +73,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+MAX_TASK_IDS = 100
+
 
 class TaskService:
     """Service layer for task operations with state machine enforcement."""
@@ -190,6 +192,30 @@ class TaskService:
             return task
         logger.info("task not found", extra={"task_id": task_id})
         raise NotFoundError(f"Task with id {task_id} not found")
+
+    async def get_tasks(self, user_id: UUID, task_ids: list[int]) -> list[Task]:
+        """Return full tasks in the order of ``task_ids``.
+
+        Raises NotFoundError if any id is missing or not visible to the user, so a
+        caller never mistakes a partial result for the full set.
+        """
+        if not task_ids:
+            raise ValueError("task_ids cannot be empty")
+        if len(task_ids) > MAX_TASK_IDS:
+            raise ValueError(
+                f"task_ids accepts at most {MAX_TASK_IDS} IDs, got {len(task_ids)}",
+            )
+        logger.info(
+            "getting tasks", extra={"user_id": str(user_id), "count": len(task_ids)},
+        )
+        tasks = await self.task_repo.get_tasks_by_ids(user_id=user_id, task_ids=task_ids)
+        by_id = {task.id: task for task in tasks}
+        for task_id in task_ids:
+            if task_id not in by_id:
+                logger.info("task not found", extra={"task_id": task_id})
+                raise NotFoundError(f"Task with id {task_id} not found")
+        logger.info("tasks retrieved", extra={"count": len(task_ids)})
+        return [by_id[task_id] for task_id in task_ids]
 
     async def list_tasks(
         self,

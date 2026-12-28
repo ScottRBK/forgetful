@@ -2028,6 +2028,12 @@ class InMemoryTaskRepository(TaskRepository):
         task.dependency_ids = deps
         return task
 
+    async def get_tasks_by_ids(self, user_id: UUID, task_ids: list[int]) -> list[Task]:
+        tasks = [
+            await self.get_task_by_id(user_id, task_id) for task_id in sorted(set(task_ids))
+        ]
+        return [task for task in tasks if task is not None]
+
     async def list_tasks(
         self,
         user_id: UUID,
