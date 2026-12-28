@@ -13,6 +13,7 @@ from app.models.document_models import (
     DocumentTitleEntry,
     DocumentUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 
 
 class DocumentRepository(Protocol):
@@ -100,6 +101,20 @@ class DocumentRepository(Protocol):
 
         Ids that are missing or owned by another user are omitted.
         """
+        ...
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow document rows (id, title, project_id) for the compact
+        projection. Same user/project predicates and created_at-desc
+        ordering as ``list_documents``. ``limit=None`` returns every
+        matching document. Returns (entries, total_count)."""
         ...
 
     async def update_document(

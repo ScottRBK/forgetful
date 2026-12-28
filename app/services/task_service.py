@@ -19,6 +19,7 @@ from app.models.activity_models import (
     ActorType,
     EntityType,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.plan_models import (
     VALID_TASK_TRANSITIONS,
     Criterion,
@@ -240,6 +241,19 @@ class TaskService:
         return await self.task_repo.list_titles_by_ids(
             user_id=user_id,
             task_ids=task_ids,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        plan_ids: list[int] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow task rows for the compact graph projection."""
+        return await self.task_repo.list_graph_entries(
+            user_id=user_id, plan_ids=plan_ids, limit=limit, offset=offset,
         )
 
     async def list_tasks_for_user(

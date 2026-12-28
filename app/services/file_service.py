@@ -20,6 +20,7 @@ from app.models.file_models import (
     FileTitleEntry,
     FileUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.write_plugin_models import (
     FileDeletedRequest,
     FileDeleteResult,
@@ -372,6 +373,19 @@ class FileService:
         return await self.file_repo.list_titles_by_ids(
             user_id=user_id,
             file_ids=file_ids,
+        )
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow file rows for the compact graph projection."""
+        return await self.file_repo.list_graph_entries(
+            user_id=user_id, project_id=project_id, limit=limit, offset=offset,
         )
 
     async def update_file(

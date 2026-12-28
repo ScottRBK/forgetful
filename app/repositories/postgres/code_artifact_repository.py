@@ -14,6 +14,7 @@ from app.models.code_artifact_models import (
     CodeArtifactTitleEntry,
     CodeArtifactUpdate,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.repositories.postgres.postgres_adapter import PostgresDatabaseAdapter
 from app.repositories.postgres.postgres_tables import CodeArtifactsTable
 from app.repositories.postgres.project_reference import ensure_project_owned
@@ -218,6 +219,33 @@ class PostgresCodeArtifactRepository:
             )
             result = await session.execute(stmt)
             return [CodeArtifactSummary.model_validate(row) for row in result.mappings().all()], total or 0
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        project_id: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow code artifact rows (id, title, project_id) for compact."""
+        from sqlalchemy import func
+
+        conditions = [CodeArtifactsTable.user_id == user_id]
+        if project_id is not None:
+            conditions.append(CodeArtifactsTable.project_id == project_id)
+        stmt = (
+            select(CodeArtifactsTable.id, CodeArtifactsTable.title, CodeArtifactsTable.project_id)
+            .where(*conditions)
+            .order_by(CodeArtifactsTable.created_at.desc())
+        )
+        if limit is not None:
+            stmt = stmt.offset(offset).limit(limit)
+        count_stmt = select(func.count()).select_from(CodeArtifactsTable).where(*conditions)
+        async with self.db_adapter.session(user_id) as session:
+            total = await session.scalar(count_stmt)
+            rows = (await session.execute(stmt)).all()
+        return [GraphProjectionEntry(id=r[0], label=r[1], project_id=r[2]) for r in rows], total or 0
 
     async def list_titles_by_ids(
             self,

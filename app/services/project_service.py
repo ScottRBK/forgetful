@@ -10,6 +10,7 @@ from app.models.activity_models import (
     ActorType,
     EntityType,
 )
+from app.models.graph_models import GraphProjectionEntry
 from app.models.project_models import (
     Project,
     ProjectCreate,
@@ -194,6 +195,18 @@ class ProjectService:
                 },
             )
         return items, total
+
+    async def list_graph_entries(
+        self,
+        user_id: UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GraphProjectionEntry], int]:
+        """Narrow project rows for the compact graph projection."""
+        return await self.project_repo.list_graph_entries(
+            user_id=user_id, limit=limit, offset=offset,
+        )
 
     async def get_project(self, user_id: UUID, project_id: int) -> Project:
         """Get single project by ID
