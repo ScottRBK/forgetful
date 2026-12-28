@@ -5,8 +5,12 @@
 disabled anyone who can reach the server can still write through MCP. MCP and the CLI
 deliberately bypass the gate because they are the operator's own tooling. Operators who
 want genuinely read-only access must configure authentication and issue read-scoped
-tokens; the flag alone does not provide it. The check lives here rather than in the
-write plugin, which cannot see a transport.
+tokens; the flag alone does not provide it. The flag prevents content mutation over
+REST; it is not a guarantee of an untouched database. Ungated reads can still write
+read telemetry that the operator explicitly enabled: with ``ACTIVITY_TRACK_READS``
+on, a search records a queried activity event and a single-memory read records a
+read event. The check lives here rather than in the write plugin, which cannot see
+a transport.
 """
 
 import functools
@@ -31,8 +35,11 @@ def writes_enabled_only(
     """Refuse a REST write while ``REST_WRITES_ENABLED`` is false.
 
     Applied beneath ``@mcp.custom_route``. The check runs before the handler reads a
-    body, authenticates, provisions a user or calls a service, so a refused request
-    leaves no row, no plugin invocation and no activity event behind.
+    body, authenticates, provisions a user or calls a service, so the refused request
+    itself leaves no row, runs no plugin invocation and records no activity event.
+    That describes the refusal only. It is not a promise that the database stays
+    untouched while the flag is off: ungated reads still run, and read telemetry
+    writes rows when ``ACTIVITY_TRACK_READS`` is enabled.
     """
 
     @functools.wraps(handler)
