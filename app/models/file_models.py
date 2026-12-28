@@ -108,8 +108,14 @@ class FileCreate(BaseModel):
             return v
 
         try:
-            decoded = base64.b64decode(v)
+            decoded = base64.b64decode(
+                v.encode("ascii").translate(None, b" \t\n\r\x0b\x0c"),
+                validate=True,
+            )
         except Exception:
+            raise ValueError("data must be valid base64-encoded content")
+
+        if not decoded:
             raise ValueError("data must be valid base64-encoded content")
 
         if len(decoded) > settings.FILE_MAX_SIZE_BYTES:
@@ -217,8 +223,14 @@ class FileUpdate(BaseModel):
             return v
 
         try:
-            decoded = base64.b64decode(v)
+            decoded = base64.b64decode(
+                v.encode("ascii").translate(None, b" \t\n\r\x0b\x0c"),
+                validate=True,
+            )
         except Exception:
+            raise ValueError("data must be valid base64-encoded content")
+
+        if not decoded:
             raise ValueError("data must be valid base64-encoded content")
 
         if len(decoded) > settings.FILE_MAX_SIZE_BYTES:
