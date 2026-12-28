@@ -138,6 +138,8 @@ Files, skills, plans, tasks, and sessions are conditional. The root service-info
 MCP resolves the user from a validated token or the default identity. HTTP verifies bearer tokens and caches
 the user and token scopes. Both paths pass an internal user ID to services. [MCP identity](app/middleware/auth.py#L132), [HTTP identity](app/middleware/auth.py#L199)
 
+All HTTP routes require authentication via `get_user_from_request` by default; only pre-login and infrastructure endpoints that never touch user or domain data (`GET /`, `GET /health`, `GET /api/v1/auth/info`, `GET /.well-known`) are intentionally public. [test_api_routes_require_auth.py](tests/e2e_sqlite/test_api_routes_require_auth.py#L31) enforces this across the registered route table, so any intentionally public route must be explicitly allow-listed in `PUBLIC_ROUTES`.
+
 ### MCP and session REST permissions
 
 MCP and session REST share the claim parser in [app/utils/token_scopes.py](app/utils/token_scopes.py#L4).
