@@ -28,6 +28,13 @@ class TaskRepository(Protocol):
 
     async def get_task_by_id(self, user_id: UUID, task_id: int) -> Task | None: ...
 
+    async def get_tasks_by_ids(self, user_id: UUID, task_ids: list[int]) -> list[Task]:
+        """Return the caller-owned tasks among these ids, in no particular order.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        ...
+
     async def list_tasks(
         self,
         user_id: UUID,

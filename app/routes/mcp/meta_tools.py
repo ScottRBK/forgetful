@@ -138,7 +138,7 @@ _DISCOVER_TASK_SECTION = """
     - create_task: Create task within a plan with criteria and dependencies
     - update_task: Modify task metadata (PATCH semantics)
     - delete_task: Permanently delete task (cancel to keep a record)
-    - get_task: Retrieve task with criteria and dependencies
+    - get_task: Retrieve one or several tasks with criteria and dependencies
     - query_tasks: Query tasks with state/priority/agent filters
     - claim_task: Assign task to agent (optimistic concurrency)
     - transition_task: Change task state (todo/doing/waiting/done/cancelled)

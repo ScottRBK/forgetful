@@ -2278,9 +2278,26 @@ class TaskToolAdapters:
             success=result.success, plugin_warnings=result.plugin_warnings,
         ).model_dump()
 
-    async def get_task(self, task_id: int, ctx: Context):
+    async def get_task(
+        self,
+        ctx: Context,
+        task_id: int | None = None,
+        task_ids: list[int] | None = None,
+    ):
+        """Return one task for task_id, or a tasks list for task_ids."""
+        if (task_id is None) == (task_ids is None):
+            raise ValueError("provide exactly one of task_id or task_ids")
+        if task_ids is not None:
+            if not isinstance(task_ids, list):
+                raise ValueError(
+                    f"task_ids must be a list of integers, got {type(task_ids).__name__}",
+                )
+            task_ids = _coerce_int_ids(task_ids, "task_ids")
         user = await get_user_from_auth(ctx)
-        return await self.task_service.get_task(user_id=user.id, task_id=task_id)
+        if task_ids is None:
+            return await self.task_service.get_task(user_id=user.id, task_id=task_id)
+        tasks = await self.task_service.get_tasks(user_id=user.id, task_ids=task_ids)
+        return {"tasks": tasks, "total_count": len(tasks)}
 
     async def query_tasks(
         self,

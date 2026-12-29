@@ -2122,14 +2122,19 @@ def register_task_tools_metadata(
         },
         {
             "name": "get_task",
-            "description": "Retrieve complete task details by ID including criteria and dependencies",
+            "description": "Retrieve complete details of one task, or of several tasks in one call, including criteria and dependencies",
             "parameters": [
-                {"name": "task_id", "type": "int", "description": "ID of the task to retrieve", "required": True, "example": 1},
+                {"name": "task_id", "type": "Optional[int]", "description": "ID of the task to retrieve. Provide exactly one of task_id or task_ids", "required": False, "default": None, "example": 1},
+                {"name": "task_ids", "type": "Optional[List[int]]", "description": "IDs of 1 to 100 tasks to retrieve in one call. If any ID is not found, the whole call fails", "required": False, "default": None, "example": [1, 2]},
                 {"name": "ctx", "type": "Context", "description": "FastMCP Context (automatically injected)", "required": True},
             ],
-            "returns": "Complete Task object with criteria, dependencies, and state history",
+            "returns": (
+                "With task_id: complete Task object with criteria and dependency_ids. "
+                "With task_ids: dictionary with tasks (complete Task objects in request order) and total_count"
+            ),
             "examples": [
                 'execute_forgetful_tool("get_task", {"task_id": 1})',
+                'execute_forgetful_tool("get_task", {"task_ids": [1, 2]})',
             ],
             "tags": ["task", "retrieve", "read"],
         },

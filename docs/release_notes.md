@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Read several tasks in one `get_task` call (#257)
+
+The `get_task` tool accepts `task_ids`, a list of 1 to 100 task IDs, instead of `task_id`. It
+returns `{"tasks": [...], "total_count": N}` with the full tasks in request order. If any ID is
+not found or not visible to the caller, the whole call fails with a not-found error naming the
+first such ID. Calls with `task_id` are unchanged.
+
 ### REST write gate and `rest_writes` capability
 
 `REST_WRITES_ENABLED` (default `true`) now gates writes on the REST API only. While it

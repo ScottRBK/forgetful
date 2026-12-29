@@ -1965,21 +1965,28 @@ execute_forgetful_tool("delete_task", {"task_id": 25})
 
 ### `get_task`
 
-Get task with its acceptance criteria and dependency IDs.
+Get one task, or several tasks in one call, with acceptance criteria and dependency IDs.
 
-**Parameters:**
-- `task_id` (required): Task ID
+**Parameters** (provide exactly one):
+- `task_id`: Task ID
+- `task_ids`: List of 1 to 100 task IDs
 
 **Returns:**
-- Complete task object including criteria and dependency_ids
+- With `task_id`: complete task object including criteria and dependency_ids
+- With `task_ids`: dictionary with `tasks` (complete task objects in the order of `task_ids`) and
+  `total_count`
 
 **Errors:**
 - Raises an error (not `null`) when `task_id` does not exist or is not visible to the caller
+- With `task_ids`, one such ID fails the whole call, so a reply always holds every requested task
 
 **Example:**
 ```python
 task = execute_forgetful_tool("get_task", {"task_id": 25})
-# Returns: {"task_id": 25, "criteria": [...], "dependency_ids": [10, 12], ...}
+# Returns: {"id": 25, "criteria": [...], "dependency_ids": [10, 12], ...}
+
+result = execute_forgetful_tool("get_task", {"task_ids": [25, 26]})
+# Returns: {"tasks": [{"id": 25, ...}, {"id": 26, ...}], "total_count": 2}
 ```
 
 ### `query_tasks`

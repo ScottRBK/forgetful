@@ -67,6 +67,27 @@ class SqliteTaskRepository:
                 return Task.model_validate(task_orm)
             return None
 
+    async def get_tasks_by_ids(self, user_id: UUID, task_ids: list[int]) -> list[Task]:
+        """Return the caller-owned tasks among these ids, in no particular order.
+
+        Ids that are missing or owned by another user are omitted.
+        """
+        # The driver raises on an id that does not fit the column, so drop those.
+        task_ids = [task_id for task_id in task_ids if -(2**63) <= task_id < 2**63]
+        if not task_ids:
+            return []
+        async with self.db_adapter.session(user_id) as session:
+            stmt = (
+                select(TasksTable)
+                .options(
+                    selectinload(TasksTable.criteria),
+                    selectinload(TasksTable.depends_on),
+                )
+                .where(TasksTable.user_id == str(user_id), TasksTable.id.in_(task_ids))
+            )
+            result = await session.execute(stmt)
+            return [Task.model_validate(t) for t in result.scalars().all()]
+
     async def list_tasks(
         self,
         user_id: UUID,
