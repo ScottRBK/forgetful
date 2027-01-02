@@ -887,8 +887,8 @@ class MemoryService:
         """Apply token budget and count limits to memory results
 
         Strategy: 
-        1. Prioritise primary memories (sorted by importance)
-        2. Add linked memories if space remains
+        1. Prioritise primary memories (preserving search/rerank order)
+        2. Add linked memories if space remains (prioritised by importance)
         3. Enforce hard limit of max_total_count memories
 
         Args:
@@ -904,6 +904,7 @@ class MemoryService:
             memories=primary_memories,
             max_tokens=max_tokens,
             max_count=max_memories,
+            preserve_order=True,
         )
 
         remaining_tokens = max_tokens - primary_tokens
@@ -959,14 +960,20 @@ class MemoryService:
             memories: list[Memory],
             max_tokens: int,
             max_count: int,
+            *,
+            preserve_order: bool = False,
     ) -> tuple[list[Memory], int, bool]:
         """Truncate memory list to fit within token budget
 
-        Prioritises by importance score (higher = kept first)
+        When ``preserve_order`` is True, keeps the caller's ordering (used for
+        search/rerank primary results). Otherwise prioritises by importance
+        score (higher = kept first).
 
         Args:
             memories: List of Memory Objects
             max_tokens: Maximum allowed tokens
+            max_count: Maximum allowed memories
+            preserve_order: Keep input order instead of sorting by importance
 
         Returns:
             Tuple of (truncated memories, actual_token_count, was_truncated)
@@ -974,18 +981,22 @@ class MemoryService:
         if not memories:
             return [], 0, False
 
-        sorted_memories = sorted(
-            memories,
-            key=lambda m: m.importance,
-            reverse=True,
+        ordered_memories = (
+            list(memories)
+            if preserve_order
+            else sorted(
+                memories,
+                key=lambda m: m.importance,
+                reverse=True,
+            )
         )
 
-        sorted_memories = sorted_memories[:max_count]
+        ordered_memories = ordered_memories[:max_count]
 
         selected = []
         running_total = 0
 
-        for memory in sorted_memories:
+        for memory in ordered_memories:
             memory_tokens = self._count_memory_tokens(memory=memory)
 
             if running_total + memory_tokens > max_tokens:

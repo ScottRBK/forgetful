@@ -2599,7 +2599,8 @@ Forgetful protects your LLM context window with configurable token budgets:
 
 - **Default: 8,000 tokens** per query result
 - **Max 20 memories** returned per query
-- **Primary result order**: Importance (high first); ties keep search order, even without truncation
+- **Primary result order**: Search/rerank order preserved across truncation
+- **Linked result order**: Prioritised by importance (high first) when space is limited
 - **Graceful truncation**: If over budget, lower-priority memories excluded
 
 Configure via environment variables:
