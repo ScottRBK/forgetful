@@ -6,7 +6,7 @@ This service implements the primary functionality for the Forgetful Memory Syste
     - Memory updates
     - Manual linking between memories
     - Retrieval with project associations
-    - Usage tracking on read paths (forgetful-hulkito fork)
+    - Usage tracking on read paths
 """
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -554,12 +554,16 @@ class MemoryService:
             self,
             user_id: UUID,
             memory_id: int,
+            track_access: bool = True,
     ) -> Memory | None:
         """Retrieve a single memory by id.
 
         Args:
             user_id: User Id
             memory_id: Memory id to retrieve
+            track_access: When False, skips emitting READ events so admin, audit, or
+                inspection reads do not increment access_count or reset last_accessed_at
+                when ACTIVITY_TRACK_READS is enabled.
 
         Returns:
             Memory object or None if not found
@@ -570,7 +574,7 @@ class MemoryService:
         )
 
         # Emit read event (opt-in via ACTIVITY_TRACK_READS)
-        if settings.ACTIVITY_TRACK_READS and self._event_bus and memory:
+        if track_access and settings.ACTIVITY_TRACK_READS and self._event_bus and memory:
             await self._emit_event(
                 user_id=user_id,
                 entity_type=EntityType.MEMORY,

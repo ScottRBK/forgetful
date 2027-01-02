@@ -1387,7 +1387,7 @@ They live on the `Memory` model. On upstream they increment only when
 `memory.read` / `memory.queried` events fire (`get_memory` / `query_memory`),
 which requires `ACTIVITY_TRACK_READS=true` and a wired EventBus
 (default `ACTIVITY_TRACK_READS=false` → counters stay 0).
-REST listing does not emit those events.
+REST listing does not emit those events. Individual reads can also opt out via `get_memory(track_access=False)` (MCP) or `GET /api/v1/memories/{id}?track_access=false` (REST).
 `ACTIVITY_TRACK_READS` still also controls activity-log *events*.
 
 ### SSE Streaming Configuration
