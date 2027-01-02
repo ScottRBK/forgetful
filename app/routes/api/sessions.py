@@ -49,7 +49,12 @@ def register(mcp: FastMCP):
                     return writes_disabled_response()
                 try:
                     action = "read" if method == "GET" else "write"
-                    user = await get_user_from_request(request, mcp, required_scope=f"{action}:sessions")
+                    user = await get_user_from_request(
+                        request,
+                        mcp,
+                        required_scope=f"{action}:sessions",
+                        explicit_token_scope=(action == "write"),
+                    )
                 except ValueError as exc:
                     return JSONResponse({"error": str(exc)}, 401)
                 except PermissionError as exc:

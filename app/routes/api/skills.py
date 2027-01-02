@@ -35,9 +35,11 @@ def register(mcp: FastMCP):
     async def create_skill(request: Request) -> JSONResponse:
         """Create a new skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -78,9 +80,11 @@ def register(mcp: FastMCP):
             importance_threshold: Minimum importance level
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -144,9 +148,11 @@ def register(mcp: FastMCP):
             project_id: Optional filter by project
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         query = params.get("query")
@@ -193,9 +199,11 @@ def register(mcp: FastMCP):
     async def get_skill(request: Request) -> JSONResponse:
         """Get a single skill by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -217,9 +225,11 @@ def register(mcp: FastMCP):
     async def update_skill(request: Request) -> JSONResponse:
         """Update an existing skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -257,9 +267,11 @@ def register(mcp: FastMCP):
     async def delete_skill(request: Request) -> JSONResponse:
         """Delete a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -297,9 +309,11 @@ def register(mcp: FastMCP):
             importance: Optional importance level (default: 7)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -345,9 +359,11 @@ def register(mcp: FastMCP):
     async def export_skill(request: Request) -> JSONResponse:
         """Export a skill to Agent Skills markdown format (SKILL.md)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -371,9 +387,11 @@ def register(mcp: FastMCP):
         from app.models.skill_bundle_models import SkillBundle
 
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=401)
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         try:
             body = await request.json()
             if not isinstance(body, dict) or set(body) - {"bundle", "project_id", "importance"}:
@@ -398,9 +416,11 @@ def register(mcp: FastMCP):
         from app.models.skill_bundle_models import SkillBundleMember
 
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=401)
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         try:
             body = await request.json()
             if not isinstance(body, dict) or set(body) - {"members"}:
@@ -427,9 +447,11 @@ def register(mcp: FastMCP):
     async def link_skill_to_file(request: Request) -> JSONResponse:
         """Link a file to a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -458,9 +480,11 @@ def register(mcp: FastMCP):
     async def unlink_skill_from_file(request: Request) -> JSONResponse:
         """Unlink a file from a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -484,9 +508,11 @@ def register(mcp: FastMCP):
     async def link_skill_to_code_artifact(request: Request) -> JSONResponse:
         """Link a code artifact to a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -518,9 +544,11 @@ def register(mcp: FastMCP):
     async def unlink_skill_from_code_artifact(request: Request) -> JSONResponse:
         """Unlink a code artifact from a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -544,9 +572,11 @@ def register(mcp: FastMCP):
     async def link_skill_to_document(request: Request) -> JSONResponse:
         """Link a document to a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -578,9 +608,11 @@ def register(mcp: FastMCP):
     async def unlink_skill_from_document(request: Request) -> JSONResponse:
         """Unlink a document from a skill."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")
@@ -603,9 +635,11 @@ def register(mcp: FastMCP):
     async def get_skill_links(request: Request) -> JSONResponse:
         """Get IDs of all content linked to a skill (reverse lookup)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:skills")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             skill_id = parse_path_int(request, "skill_id")

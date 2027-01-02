@@ -229,3 +229,139 @@ async def test_lowercase_bearer_accepted(test_user_service):
     assert user is not None
     assert user.external_id == "case-user-111"
     mock_auth.verify_token.assert_called_once_with("lowercase-token")
+
+
+# ============================================
+# Scope Enforcement Tests (Issue #308)
+# ============================================
+
+
+@pytest.mark.asyncio
+async def test_read_token_allows_reads_and_denies_writes(test_user_service):
+    """A read-scoped token can access read routes but is denied write routes."""
+    from app.middleware.auth import TokenCache
+
+    mock_auth = AsyncMock()
+    mock_auth.verify_token = AsyncMock(return_value=MockAccessToken(claims={
+        "sub": "reader-1",
+        "scope": "read",
+    }))
+    mcp = MockFastMCP(user_service=test_user_service, auth_provider=mock_auth)
+    mcp.token_cache = TokenCache()
+    request = MockRequest(headers={"Authorization": "Bearer read-token"})
+
+    user = await get_user_from_request(request, mcp, required_scope="read:memories")
+    assert user.external_id == "reader-1"
+
+    # Cross-resource read also allowed by bare 'read'.
+    user2 = await get_user_from_request(request, mcp, required_scope="read")
+    assert user2.external_id == "reader-1"
+
+    # Cache hit must still deny writes.
+    with pytest.raises(PermissionError, match="write:memories"):
+        await get_user_from_request(request, mcp, required_scope="write:memories")
+
+    with pytest.raises(PermissionError, match="write:sessions"):
+        await get_user_from_request(
+            request,
+            mcp,
+            required_scope="write:sessions",
+            explicit_token_scope=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_write_token_allows_non_session_writes_only(test_user_service):
+    """Broad 'write' allows non-session writes, denies reads, and denies session writes."""
+    mock_auth = AsyncMock()
+    mock_auth.verify_token = AsyncMock(return_value=MockAccessToken(claims={
+        "sub": "writer-1",
+        "scope": "write",
+    }))
+    mcp = MockFastMCP(user_service=test_user_service, auth_provider=mock_auth)
+    request = MockRequest(headers={"Authorization": "Bearer write-token"})
+
+    user = await get_user_from_request(request, mcp, required_scope="write:memories")
+    assert user.external_id == "writer-1"
+
+    # 'write' does not imply 'read'.
+    with pytest.raises(PermissionError, match="read:memories"):
+        await get_user_from_request(request, mcp, required_scope="read:memories")
+
+    # Session writes still require explicit 'write:sessions'.
+    with pytest.raises(PermissionError, match="explicit write:sessions"):
+        await get_user_from_request(
+            request,
+            mcp,
+            required_scope="write:sessions",
+            explicit_token_scope=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_category_wildcard_and_invalid_token_scopes(test_user_service):
+    """Category, wildcard, unrecognised, invalid, and absent scope claims behave as documented."""
+    cases = [
+        ("read:memories", "read:memories", False, True),
+        ("read:memories", "write:memories", False, False),
+        ("read:memories", "read:projects", False, False),
+        ("read:memories", "read", False, False),
+        ("write:memories", "write:memories", False, True),
+        ("write:memories", "write:projects", False, False),
+        ("*", "write:memories", False, True),
+        ("*", "write:sessions", True, False),
+        ("write:sessions", "write:sessions", True, True),
+        ("openid", "read:memories", False, False),
+        ("openid", "write:memories", False, False),
+        ([123], "read:memories", False, False),
+        (None, "write:memories", False, True),
+        (None, "write:sessions", True, False),
+    ]
+    for scope_claim, required, explicit, should_allow in cases:
+        claims = {"sub": f"user-{scope_claim}-{required}"}
+        if scope_claim is not None:
+            claims["scope"] = scope_claim
+        mock_auth = AsyncMock()
+        mock_auth.verify_token = AsyncMock(return_value=MockAccessToken(claims=claims))
+        mcp = MockFastMCP(user_service=test_user_service, auth_provider=mock_auth)
+        request = MockRequest(headers={"Authorization": "Bearer t"})
+
+        if should_allow:
+            user = await get_user_from_request(
+                request,
+                mcp,
+                required_scope=required,
+                explicit_token_scope=explicit,
+            )
+            assert user is not None
+        else:
+            with pytest.raises(PermissionError):
+                await get_user_from_request(
+                    request,
+                    mcp,
+                    required_scope=required,
+                    explicit_token_scope=explicit,
+                )
+
+
+@pytest.mark.asyncio
+async def test_instance_scope_ceiling_blocks_rest_requests(test_user_service, monkeypatch):
+    """FORGETFUL_SCOPES ceiling applies whether auth is enabled or disabled."""
+    monkeypatch.setattr(settings, "FORGETFUL_SCOPES", "read")
+
+    # Auth disabled
+    mcp_no_auth = MockFastMCP(user_service=test_user_service, auth_provider=None)
+    assert await get_user_from_request(MockRequest(), mcp_no_auth, required_scope="read:memories")
+    with pytest.raises(PermissionError, match="Instance requires write:memories"):
+        await get_user_from_request(MockRequest(), mcp_no_auth, required_scope="write:memories")
+
+    # Auth enabled with write token
+    mock_auth = AsyncMock()
+    mock_auth.verify_token = AsyncMock(return_value=MockAccessToken(claims={
+        "sub": "writer-2",
+        "scope": "write",
+    }))
+    mcp_auth = MockFastMCP(user_service=test_user_service, auth_provider=mock_auth)
+    request = MockRequest(headers={"Authorization": "Bearer write-token"})
+    with pytest.raises(PermissionError, match="Instance requires write:memories"):
+        await get_user_from_request(request, mcp_auth, required_scope="write:memories")

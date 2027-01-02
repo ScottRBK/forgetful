@@ -54,9 +54,11 @@ def register(mcp: FastMCP):
         Pagination: limit 1-100 (default 20), offset >= 0 (default 0).
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -114,9 +116,11 @@ def register(mcp: FastMCP):
         its own plans.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_ids = parse_int_list_param(request.query_params, "ids", 100)
@@ -137,9 +141,11 @@ def register(mcp: FastMCP):
     async def get_task(request: Request) -> JSONResponse:
         """Get task with criteria and dependency_ids."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -156,9 +162,11 @@ def register(mcp: FastMCP):
     async def create_task(request: Request) -> JSONResponse:
         """Create task with inline criteria + dependency_ids."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -191,9 +199,11 @@ def register(mcp: FastMCP):
     async def update_task(request: Request) -> JSONResponse:
         """Update task metadata (not state)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -228,9 +238,11 @@ def register(mcp: FastMCP):
     async def delete_task(request: Request) -> JSONResponse:
         """Delete task."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -252,9 +264,11 @@ def register(mcp: FastMCP):
     async def transition_task(request: Request) -> JSONResponse:
         """Transition task state. Body: {state, version}."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -295,9 +309,11 @@ def register(mcp: FastMCP):
     async def claim_task(request: Request) -> JSONResponse:
         """Claim task. Body: {agent_id, version}."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -342,9 +358,11 @@ def register(mcp: FastMCP):
     async def add_criterion(request: Request) -> JSONResponse:
         """Add criterion to task."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -381,9 +399,11 @@ def register(mcp: FastMCP):
     async def update_criterion(request: Request) -> JSONResponse:
         """Update criterion (set met)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             criterion_id = parse_path_int(request, "criterion_id")
@@ -418,9 +438,11 @@ def register(mcp: FastMCP):
     async def delete_criterion(request: Request) -> JSONResponse:
         """Delete criterion."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             criterion_id = parse_path_int(request, "criterion_id")
@@ -446,9 +468,11 @@ def register(mcp: FastMCP):
     async def add_dependency(request: Request) -> JSONResponse:
         """Add dependency. Body: {depends_on_task_id}."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
@@ -489,9 +513,11 @@ def register(mcp: FastMCP):
     async def remove_dependency(request: Request) -> JSONResponse:
         """Remove dependency."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:tasks")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             task_id = parse_path_int(request, "task_id")
