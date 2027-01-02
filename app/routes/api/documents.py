@@ -47,9 +47,11 @@ def register(mcp: FastMCP):
             tags: Comma-separated tags (OR logic)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -94,9 +96,11 @@ def register(mcp: FastMCP):
         Registered before /api/v1/documents/{document_id} so the literal path wins.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             document_ids = parse_int_list_param(request.query_params, "ids", 100)
@@ -117,9 +121,11 @@ def register(mcp: FastMCP):
     async def get_document(request: Request) -> JSONResponse:
         """Get a single document by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             document_id = parse_path_int(request, "document_id")
@@ -140,9 +146,11 @@ def register(mcp: FastMCP):
     async def get_document_memories(request: Request) -> JSONResponse:
         """Get all memories linked to a document."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             document_id = parse_path_int(request, "document_id")
@@ -168,9 +176,11 @@ def register(mcp: FastMCP):
     async def create_document(request: Request) -> JSONResponse:
         """Create a new document."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -200,9 +210,11 @@ def register(mcp: FastMCP):
     async def update_document(request: Request) -> JSONResponse:
         """Update an existing document."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             document_id = parse_path_int(request, "document_id")
@@ -238,9 +250,11 @@ def register(mcp: FastMCP):
     async def delete_document(request: Request) -> JSONResponse:
         """Delete a document."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:documents")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             document_id = parse_path_int(request, "document_id")

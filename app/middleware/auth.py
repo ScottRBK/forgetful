@@ -181,7 +181,13 @@ async def get_user_from_auth(ctx: Context) -> User:
     return await user_service.get_or_create_user(user=user)
 
 
-def _check_scope(required, scopes, *, token_required):
+def _check_scope(
+    required: str | None,
+    scopes: frozenset[str],
+    *,
+    token_required: bool,
+    explicit_token_scope: bool = False,
+) -> None:
     if required is None:
         return
     action = required.split(":")[0]
@@ -189,14 +195,23 @@ def _check_scope(required, scopes, *, token_required):
     ceiling = {s.strip() for s in settings.FORGETFUL_SCOPES.split(",")}
     if not allowed.intersection(ceiling):
         raise PermissionError(f"Instance requires {required}")
-    if token_required:
-        if action == "write" and required not in scopes:
+    if not token_required:
+        return
+    if explicit_token_scope:
+        if required not in scopes:
             raise PermissionError(f"Token needs explicit {required}")
-        if action == "read" and scopes and not allowed.intersection(scopes):
-            raise PermissionError(f"Token needs {required}")
+        return
+    if scopes and not allowed.intersection(scopes):
+        raise PermissionError(f"Token needs {required}")
 
 
-async def get_user_from_request(request: Request, mcp: FastMCP, *, required_scope: str | None = None) -> User:
+async def get_user_from_request(
+    request: Request,
+    mcp: FastMCP,
+    *,
+    required_scope: str | None = None,
+    explicit_token_scope: bool = False,
+) -> User:
     """Get user for HTTP routes (non-MCP endpoints).
 
     This is the HTTP equivalent of get_user_from_auth() for MCP tools.
@@ -211,12 +226,16 @@ async def get_user_from_request(request: Request, mcp: FastMCP, *, required_scop
     Args:
         request: Starlette Request object from HTTP route
         mcp: FastMCP instance with attached services
+        required_scope: Optional scope string (e.g. ``read:memories``, ``write:memories``, ``read``)
+        explicit_token_scope: When True, an authenticated token must explicitly grant
+            ``required_scope`` (broad ``write``/``*`` or an absent scope claim are refused)
 
     Returns:
         User: full user model with internal ids and metadata
 
     Raises:
         ValueError: If auth is enabled but token is missing, invalid, or lacks required claims
+        PermissionError: If instance or token scopes do not authorize ``required_scope``
     """
     user_service: UserService = mcp.user_service
 
@@ -245,7 +264,12 @@ async def get_user_from_request(request: Request, mcp: FastMCP, *, required_scop
     if cache and settings.TOKEN_CACHE_ENABLED:
         entry = await cache.get_entry(token)
         if entry:
-            _check_scope(required_scope, entry.scopes, token_required=True)
+            _check_scope(
+                required_scope,
+                entry.scopes,
+                token_required=True,
+                explicit_token_scope=explicit_token_scope,
+            )
             logger.debug("Token cache HIT - returning cached user")
             return entry.user
         logger.debug("Token cache MISS - validating token")
@@ -258,7 +282,12 @@ async def get_user_from_request(request: Request, mcp: FastMCP, *, required_scop
         raise ValueError("Invalid or expired token")
 
     scopes = frozenset(scope for item in scope_claim_tokens(access_token.claims) for scope in item.split(","))
-    _check_scope(required_scope, scopes, token_required=True)
+    _check_scope(
+        required_scope,
+        scopes,
+        token_required=True,
+        explicit_token_scope=explicit_token_scope,
+    )
 
     # Extract claims and provision user (same pattern as MCP auth)
     claims = access_token.claims

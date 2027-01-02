@@ -47,9 +47,11 @@ def register(mcp: FastMCP):
             tags: Comma-separated tags (OR logic)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -94,9 +96,11 @@ def register(mcp: FastMCP):
         Registered before /api/v1/code-artifacts/{artifact_id} so the literal path wins.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             artifact_ids = parse_int_list_param(request.query_params, "ids", 100)
@@ -117,9 +121,11 @@ def register(mcp: FastMCP):
     async def get_code_artifact(request: Request) -> JSONResponse:
         """Get a single code artifact by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             artifact_id = parse_path_int(request, "artifact_id")
@@ -141,9 +147,11 @@ def register(mcp: FastMCP):
     async def create_code_artifact(request: Request) -> JSONResponse:
         """Create a new code artifact."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -174,9 +182,11 @@ def register(mcp: FastMCP):
     async def update_code_artifact(request: Request) -> JSONResponse:
         """Update an existing code artifact."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             artifact_id = parse_path_int(request, "artifact_id")
@@ -213,9 +223,11 @@ def register(mcp: FastMCP):
     async def delete_code_artifact(request: Request) -> JSONResponse:
         """Delete a code artifact."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:code_artifacts")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             artifact_id = parse_path_int(request, "artifact_id")

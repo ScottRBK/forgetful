@@ -39,9 +39,11 @@ def register(mcp: FastMCP):
             repo_name: Match equivalent repository addresses or literal identifiers
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:projects")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -81,9 +83,11 @@ def register(mcp: FastMCP):
     async def get_project(request: Request) -> JSONResponse:
         """Get a single project by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:projects")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             project_id = parse_path_int(request, "project_id")
@@ -105,9 +109,11 @@ def register(mcp: FastMCP):
     async def create_project(request: Request) -> JSONResponse:
         """Create a new project."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:projects")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -130,9 +136,11 @@ def register(mcp: FastMCP):
     async def update_project(request: Request) -> JSONResponse:
         """Update an existing project."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:projects")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             project_id = parse_path_int(request, "project_id")
@@ -167,9 +175,11 @@ def register(mcp: FastMCP):
     async def delete_project(request: Request) -> JSONResponse:
         """Delete a project (preserves associated memories)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:projects")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             project_id = parse_path_int(request, "project_id")

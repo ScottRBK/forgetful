@@ -50,9 +50,11 @@ def register(mcp: FastMCP):
             q: Literal substring filter on name or one AKA value (ASCII case fold only)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
 
@@ -120,9 +122,11 @@ def register(mcp: FastMCP):
     async def get_entity(request: Request) -> JSONResponse:
         """Get a single entity by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -144,9 +148,11 @@ def register(mcp: FastMCP):
     async def create_entity(request: Request) -> JSONResponse:
         """Create a new entity."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -174,9 +180,11 @@ def register(mcp: FastMCP):
     async def update_entity(request: Request) -> JSONResponse:
         """Update an existing entity."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -212,9 +220,11 @@ def register(mcp: FastMCP):
     async def delete_entity(request: Request) -> JSONResponse:
         """Delete an entity."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -243,9 +253,11 @@ def register(mcp: FastMCP):
     async def search_entities(request: Request) -> JSONResponse:
         """Search entities by name or description."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -287,9 +299,11 @@ def register(mcp: FastMCP):
     async def link_entity_to_memory(request: Request) -> JSONResponse:
         """Link an entity to a memory."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -321,9 +335,11 @@ def register(mcp: FastMCP):
     async def unlink_entity_from_memory(request: Request) -> JSONResponse:
         """Remove link between entity and memory."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -349,9 +365,11 @@ def register(mcp: FastMCP):
     async def get_entity_memories(request: Request) -> JSONResponse:
         """Get all memories linked to an entity."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -377,9 +395,11 @@ def register(mcp: FastMCP):
     async def get_entity_relationships(request: Request) -> JSONResponse:
         """Get relationships for an entity."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             entity_id = parse_path_int(request, "entity_id")
@@ -404,9 +424,11 @@ def register(mcp: FastMCP):
     async def create_entity_relationship(request: Request) -> JSONResponse:
         """Create a relationship between entities."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             source_entity_id = parse_path_int(request, "entity_id")
@@ -444,9 +466,11 @@ def register(mcp: FastMCP):
     async def update_entity_relationship(request: Request) -> JSONResponse:
         """Update an entity relationship."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             relationship_id = parse_path_int(request, "relationship_id")
@@ -483,9 +507,11 @@ def register(mcp: FastMCP):
     async def delete_entity_relationship(request: Request) -> JSONResponse:
         """Delete an entity relationship."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:entities")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             relationship_id = parse_path_int(request, "relationship_id")

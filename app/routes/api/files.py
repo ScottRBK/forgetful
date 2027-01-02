@@ -43,9 +43,11 @@ def register(mcp: FastMCP):
             tags: Comma-separated tags (OR logic)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -92,9 +94,11 @@ def register(mcp: FastMCP):
         path wins.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             file_ids = parse_int_list_param(request.query_params, "ids", 100)
@@ -115,9 +119,11 @@ def register(mcp: FastMCP):
     async def get_file(request: Request) -> JSONResponse:
         """Get a single file by ID (includes base64 data)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             file_id = parse_path_int(request, "file_id")
@@ -138,9 +144,11 @@ def register(mcp: FastMCP):
     async def get_file_memories(request: Request) -> JSONResponse:
         """Get all memories linked to a file."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             file_id = parse_path_int(request, "file_id")
@@ -166,9 +174,11 @@ def register(mcp: FastMCP):
     async def create_file(request: Request) -> JSONResponse:
         """Create a new file."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -201,9 +211,11 @@ def register(mcp: FastMCP):
     async def update_file(request: Request) -> JSONResponse:
         """Update an existing file."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             file_id = parse_path_int(request, "file_id")
@@ -242,9 +254,11 @@ def register(mcp: FastMCP):
     async def delete_file(request: Request) -> JSONResponse:
         """Delete a file."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:files")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             file_id = parse_path_int(request, "file_id")

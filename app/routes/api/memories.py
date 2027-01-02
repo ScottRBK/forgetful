@@ -87,9 +87,11 @@ def register(mcp: FastMCP):
             include_obsolete: Include obsolete memories (default false)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
 
@@ -218,9 +220,11 @@ def register(mcp: FastMCP):
         Registered before /api/v1/memories/{memory_id} so the literal path wins.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_ids = parse_int_list_param(request.query_params, "ids", 100)
@@ -241,9 +245,11 @@ def register(mcp: FastMCP):
     async def get_memory(request: Request) -> JSONResponse:
         """Get a single memory by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -268,9 +274,11 @@ def register(mcp: FastMCP):
     async def create_memory(request: Request) -> JSONResponse:
         """Create a new memory."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -319,9 +327,11 @@ def register(mcp: FastMCP):
     async def update_memory(request: Request) -> JSONResponse:
         """Update an existing memory."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -365,9 +375,11 @@ def register(mcp: FastMCP):
     async def delete_memory(request: Request) -> JSONResponse:
         """Mark a memory as obsolete (soft delete)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -413,9 +425,11 @@ def register(mcp: FastMCP):
         No request body is read.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -444,9 +458,11 @@ def register(mcp: FastMCP):
     async def search_memories(request: Request) -> JSONResponse:
         """Semantic search across memories."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -468,9 +484,11 @@ def register(mcp: FastMCP):
     async def link_memories(request: Request) -> JSONResponse:
         """Link memories together (appends to existing links)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -507,9 +525,11 @@ def register(mcp: FastMCP):
     async def get_memory_links(request: Request) -> JSONResponse:
         """Get memories linked to this memory."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")
@@ -558,9 +578,11 @@ def register(mcp: FastMCP):
     async def delete_memory_link(request: Request) -> JSONResponse:
         """Remove a specific link between memories."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:memories")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             memory_id = parse_path_int(request, "memory_id")

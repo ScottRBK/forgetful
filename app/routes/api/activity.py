@@ -64,9 +64,11 @@ def register(mcp: FastMCP):
             }
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
 
@@ -179,9 +181,11 @@ def register(mcp: FastMCP):
             }
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         entity_type_str = request.path_params["entity_type"]
 
@@ -253,9 +257,11 @@ def register(mcp: FastMCP):
             fetch missed events via GET /api/v1/activity endpoint.
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         event_bus = getattr(mcp, "event_bus", None)
         if event_bus is None:

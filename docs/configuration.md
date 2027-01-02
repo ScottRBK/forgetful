@@ -344,10 +344,14 @@ retain the server tool permissions. Do not add Forgetful labels such as `write:m
 providers' requested API scopes. JWT and introspection deployments control the claims described
 above. There is no separate `forgetful_scopes` claim in this change.
 
-These rules govern MCP tools, including calls from the remote CLI. Session REST
-reads also honor the instance and token scopes. Authenticated session mutations
-require an explicit `write:sessions` token grant within the instance ceiling.
-Other REST resources use their existing identity and ownership checks.
+These rules govern MCP tools (including calls from the remote CLI) and REST routes.
+REST routes enforce `FORGETFUL_SCOPES` and verified token scopes using the same categories:
+read routes (including `POST /api/v1/memories/search`, `POST /api/v1/entities/search`, and
+`POST /api/v1/skills/{skill_id}/bundle/export`) accept matching `read:<category>`, `read`, or `*`;
+cross-resource reads (`/api/v1/activity*`, `/api/v1/graph*`) accept `read` or `*`; non-session
+writes accept matching `write:<category>`, `write`, or `*`. Tokens with no scope claim inherit the
+instance ceiling for non-session routes. Authenticated session mutations still require an explicit
+`write:sessions` token grant within the instance ceiling.
 
 #### Upgrading existing scoped tokens
 

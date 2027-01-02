@@ -151,9 +151,9 @@ If that set is empty, discovery returns zero tools and every tool call is denied
 For example, `FORGETFUL_SCOPES=read:files` with files disabled previously exposed all tools and now exposes none.
 An uninitialised instance ceiling defaults to all registered tools. A token with no scope claim inherits the instance ceiling. [MCP scope resolver](app/routes/mcp/scope_resolver.py#L161)
 
-Only session REST routes check `FORGETFUL_SCOPES` and the verified token's scopes for each operation.
-Reads accept `read:sessions`, `read`, or `*` within the instance ceiling. With no token scopes, reads inherit that ceiling.
-Authenticated writes require the exact token grant `write:sessions`. The broad MCP grants `write` and `*` alone cannot authorise a session REST write.
+All REST resource routes check `FORGETFUL_SCOPES` and the verified token's scopes for each operation, returning 403 on `PermissionError`.
+Read routes (including POST searches and bundle export) accept `read:<category>`, `read`, or `*` within the instance ceiling; cross-resource `/api/v1/activity*` and `/api/v1/graph*` reads require `read` or `*`. Non-session writes accept `write:<category>`, `write`, or `*`, and tokens with no scope claim inherit the instance ceiling.
+Authenticated session writes keep the stricter rule requiring the exact token grant `write:sessions` (`explicit_token_scope=True`); broad `write`, `*`, or absent scopes cannot authorise a session REST write.
 Every cache hit rechecks the requested operation against the cached scopes and the instance ceiling. With authentication disabled, only the instance ceiling applies. [Session routes](app/routes/api/sessions.py#L45), [scope check](app/middleware/auth.py#L184), [cache hit](app/middleware/auth.py#L246)
 
 ## Memory write, retrieval, and linking

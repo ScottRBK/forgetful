@@ -58,9 +58,11 @@ def register(mcp: FastMCP):
             sort_order: Sort direction - asc, desc (default desc)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         project_id_str = params.get("project_id")
@@ -815,9 +817,11 @@ def register(mcp: FastMCP):
             depth: Link traversal depth (1-3, default 1)
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         # Validate memory_id path parameter
         try:
@@ -1026,9 +1030,11 @@ def register(mcp: FastMCP):
             meta: Includes center_node_id and truncated flag
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
 

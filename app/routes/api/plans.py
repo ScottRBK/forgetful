@@ -36,9 +36,11 @@ def register(mcp: FastMCP):
         Pagination: limit 1-100 (default 20), offset >= 0 (default 0).
         """
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:plans")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         params = request.query_params
         try:
@@ -84,9 +86,11 @@ def register(mcp: FastMCP):
     async def get_plan(request: Request) -> JSONResponse:
         """Get a single plan by ID."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="read:plans")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             plan_id = parse_path_int(request, "plan_id")
@@ -103,9 +107,11 @@ def register(mcp: FastMCP):
     async def create_plan(request: Request) -> JSONResponse:
         """Create a new plan."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:plans")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             body = await request.json()
@@ -133,9 +139,11 @@ def register(mcp: FastMCP):
     async def update_plan(request: Request) -> JSONResponse:
         """Update an existing plan."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:plans")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             plan_id = parse_path_int(request, "plan_id")
@@ -175,9 +183,11 @@ def register(mcp: FastMCP):
     async def delete_plan(request: Request) -> JSONResponse:
         """Delete a plan (cascades to tasks/criteria/deps)."""
         try:
-            user = await get_user_from_request(request, mcp)
+            user = await get_user_from_request(request, mcp, required_scope="write:plans")
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=401)
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
 
         try:
             plan_id = parse_path_int(request, "plan_id")
