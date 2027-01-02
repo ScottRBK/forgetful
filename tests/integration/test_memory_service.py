@@ -952,3 +952,175 @@ async def test_get_memory_no_event_when_memory_not_found(
 
     assert result is None
     assert len(event_bus.collected_events) == 0
+
+
+@pytest.mark.asyncio
+async def test_query_memory_preserves_search_ranking_over_importance(
+    test_memory_service,
+):
+    """Primary search results and scores keep search/rerank order, not importance."""
+    from app.models.memory_models import MemoryScore
+
+    user_id = uuid4()
+    created = {}
+    for label, importance in (("low", 3), ("mid", 6), ("high", 9)):
+        write_result = await test_memory_service.create_memory(
+            user_id,
+            MemoryCreate(
+                title=f"Rank test {label}",
+                content=f"Content for {label} importance memory",
+                context="Testing rerank order preservation",
+                keywords=[label],
+                tags=["ranking"],
+                importance=importance,
+            ),
+        )
+        created[label] = write_result.memory
+
+    ranked = [
+        (created["low"], MemoryScore(memory_id=created["low"].id, similarity=0.6, rerank_score=0.95)),
+        (created["mid"], MemoryScore(memory_id=created["mid"].id, similarity=0.7, rerank_score=0.70)),
+        (created["high"], MemoryScore(memory_id=created["high"].id, similarity=0.8, rerank_score=0.40)),
+    ]
+
+    async def fake_search_scored(**_kwargs):
+        return ranked
+
+    with patch.object(
+        test_memory_service.memory_repo,
+        "search_scored",
+        side_effect=fake_search_scored,
+    ):
+        result = await test_memory_service.query_memory(
+            user_id,
+            MemoryQueryRequest(
+                query="rank test low",
+                query_context="rerank order test",
+                k=3,
+                include_links=False,
+            ),
+        )
+
+    expected_ids = [created["low"].id, created["mid"].id, created["high"].id]
+    assert [m.id for m in result.primary_memories] == expected_ids
+    assert [s.memory_id for s in result.scores] == expected_ids
+
+
+@pytest.mark.asyncio
+async def test_query_memory_truncation_keeps_top_ranked_primaries(
+    test_memory_service,
+):
+    """Count and token truncation drop lower-ranked primaries, not lower-importance ones."""
+    from app.models.memory_models import MemoryScore
+
+    user_id = uuid4()
+    created = {}
+    for label, importance in (("low", 2), ("mid", 5), ("high", 10)):
+        write_result = await test_memory_service.create_memory(
+            user_id,
+            MemoryCreate(
+                title=f"Trunc {label}",
+                content=f"Distinct body words for truncation test {label} memory entry",
+                context="Testing truncation ranking order",
+                keywords=[label],
+                tags=["ranking"],
+                importance=importance,
+            ),
+        )
+        created[label] = write_result.memory
+
+    ranked = [
+        (created["low"], MemoryScore(memory_id=created["low"].id, similarity=0.9, rerank_score=0.95)),
+        (created["mid"], MemoryScore(memory_id=created["mid"].id, similarity=0.7, rerank_score=0.60)),
+        (created["high"], MemoryScore(memory_id=created["high"].id, similarity=0.5, rerank_score=0.20)),
+    ]
+
+    async def fake_search_scored(**_kwargs):
+        return ranked
+
+    with (
+        patch.object(
+            test_memory_service.memory_repo,
+            "search_scored",
+            side_effect=fake_search_scored,
+        ),
+        patch.object(settings, "MEMORY_MAX_MEMORIES", 2),
+    ):
+        count_limited = await test_memory_service.query_memory(
+            user_id,
+            MemoryQueryRequest(
+                query="trunc low",
+                query_context="count truncation test",
+                k=3,
+                include_links=False,
+            ),
+        )
+
+    assert [m.id for m in count_limited.primary_memories] == [
+        created["low"].id,
+        created["mid"].id,
+    ]
+
+    first_tokens = test_memory_service._count_memory_tokens(created["low"])
+    with (
+        patch.object(
+            test_memory_service.memory_repo,
+            "search_scored",
+            side_effect=fake_search_scored,
+        ),
+        patch.object(settings, "MEMORY_TOKEN_BUDGET", first_tokens),
+    ):
+        token_limited = await test_memory_service.query_memory(
+            user_id,
+            MemoryQueryRequest(
+                query="trunc low",
+                query_context="token truncation test",
+                k=3,
+                include_links=False,
+            ),
+        )
+
+    assert [m.id for m in token_limited.primary_memories] == [created["low"].id]
+    assert token_limited.truncated is True
+
+
+@pytest.mark.asyncio
+async def test_truncate_memories_by_budget_defaults_to_importance_for_linked(
+    test_memory_service,
+):
+    """Default truncate_memories_by_budget still prioritises importance (used for linked memories)."""
+    user_id = uuid4()
+    low = (
+        await test_memory_service.create_memory(
+            user_id,
+            MemoryCreate(
+                title="Linked low",
+                content="Content low",
+                context="Context",
+                keywords=["a"],
+                tags=["linked"],
+                importance=2,
+            ),
+        )
+    ).memory
+    high = (
+        await test_memory_service.create_memory(
+            user_id,
+            MemoryCreate(
+                title="Linked high",
+                content="Content high",
+                context="Context",
+                keywords=["b"],
+                tags=["linked"],
+                importance=9,
+            ),
+        )
+    ).memory
+
+    kept, _, _ = await test_memory_service.truncate_memories_by_budget(
+        memories=[low, high],
+        max_tokens=1000,
+        max_count=1,
+    )
+    assert [m.id for m in kept] == [high.id]
+

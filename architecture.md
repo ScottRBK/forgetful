@@ -328,9 +328,7 @@ See the [plugin contract](docs/configuration.md#memory-plugin) for administrator
 scored primary results, optionally expands one-hop links, deduplicates, and applies token/count
 budgets. Project restrictions apply to primaries; linked memories use the same project filter only
 when `strict_project_filter` is enabled. Budget allocation prioritizes primary results before links
-([memory_service.py:767](app/services/memory_service.py#L767)). Within each tier, the budget helper
-sorts by importance ([memory_service.py:844](app/services/memory_service.py#L844)); the final response
-is not an untouched vector-ranking list. Scores are returned for retained primaries.
+([memory_service.py:880](app/services/memory_service.py#L880)). Primary results preserve search/rerank order across truncation; linked memories still sort by importance when budget is tight ([memory_service.py:958](app/services/memory_service.py#L958)). Scores are returned for retained primaries.
 
 The repositories embed the query and search active, user-owned memories with optional importance
 and project filters. PostgreSQL uses pgvector cosine distance
